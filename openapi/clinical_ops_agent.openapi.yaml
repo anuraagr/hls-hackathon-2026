@@ -1,0 +1,340 @@
+openapi: "3.0.3"
+info:
+  title: Clinical Operations Agent
+  description: |
+    Semantic-first clinical operations agent powered by Claude via Azure AI Foundry
+    and Power BI ExecuteQueries.
+
+    Answers bed census, staffing forecast, and discharge planning questions by querying
+    a Power BI semantic model (DAX measures) rather than raw tables.
+
+    **Important:** Responses are for operational decision support only and do not
+    constitute medical advice.
+  version: "0.1.0"
+  contact:
+    name: HLS Hackathon 2026
+
+servers:
+  - url: http://localhost:8000
+    description: Local development
+  - url: https://<your-app>.azurecontainerapps.io
+    description: Azure Container Apps deployment
+
+security:
+  - ApiKeyAuth: []
+
+# ────────────────────────────────────────────────────────────────────────────
+# Paths
+# ────────────────────────────────────────────────────────────────────────────
+paths:
+  /chat:
+    post:
+      operationId: askClinicalQuestion
+      summary: Ask a clinical operations question
+      description: |
+        Submit a natural-language question about bed census, staffing, or discharge
+        planning. The agent queries the Power BI semantic model and returns a
+        structured response with narrative, KPIs, measure definitions, and the DAX
+        query that was executed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatRequest"
+            examples:
+              icuCensusForecast:
+                summary: ICU census and 24h forecast
+                value:
+                  user_id: "copilot-studio-demo"
+                  conversation_id: "session-001"
+                  message: "What is the current ICU census and what will it be in 24 hours?"
+                  context:
+                    facility: "Demo Hospital"
+                    units: ["ICU"]
+                    horizon_hours: 24
+              staffingCoverage:
+                summary: Nursing staffing coverage check
+                value:
+                  user_id: "copilot-studio-demo"
+                  message: "Will we have enough nurses in ICU and ED for tomorrow morning?"
+                  context:
+                    facility: "Demo Hospital"
+                    units: ["ICU", "ED"]
+                    horizon_hours: 24
+              dischargePlanning:
+                summary: Discharge planning and bed pressure
+                value:
+                  user_id: "copilot-studio-demo"
+                  message: "How many patients are expected to discharge from MedSurg today?"
+                  context:
+                    facility: "Demo Hospital"
+                    units: ["MedSurg"]
+                    horizon_hours: 12
+      responses:
+        "200":
+          description: Successful agent response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatResponse"
+              examples:
+                successfulResponse:
+                  summary: Agent response example
+                  value:
+                    answer: >
+                      ICU currently has 30 occupied beds out of 36 staffed capacity
+                      (83% occupancy). The 24-hour forecast projects 32 beds occupied,
+                      pushing occupancy to 89%. With 14 nurses scheduled vs. 16 required,
+                      there is a staffing shortfall of 2 FTEs. Recommend activating
+                      on-call staff now.
+                    kpis:
+                      - name: "ICU Current Census"
+                        value: 30
+                        unit: "beds"
+                      - name: "ICU Census Forecast (24h)"
+                        value: 32
+                        unit: "beds"
+                      - name: "ICU Occupancy Rate"
+                        value: 88.9
+                        unit: "%"
+                      - name: "Staff Variance"
+                        value: -2
+                        unit: "FTE"
+                    measures_used:
+                      - measure: "[Current Census]"
+                        definition: "Number of currently occupied beds."
+                        grain: "Unit-Hour"
+                        owner: "Clinical Ops"
+                      - measure: "[Census Forecast 24h]"
+                        definition: "Predicted occupied bed count 24 hours from now."
+                        grain: "Unit-Day"
+                        owner: "Analytics"
+                    dax_executed: >
+                      EVALUATE
+                        SUMMARIZECOLUMNS(
+                          'DimUnit'[UnitName],
+                          TREATAS({"ICU"}, 'DimUnit'[UnitName]),
+                          "Current Census", [Current Census],
+                          "Forecast Census", [Census Forecast 24h],
+                          "Bed Capacity", [Bed Capacity],
+                          "Occupancy Rate", [Occupancy Rate],
+                          "Required Staff", [Required Staff],
+                          "Scheduled Staff", [Scheduled Staff],
+                          "Staff Variance", [Staff Variance]
+                        )
+                    data_timestamp_utc: "2026-03-16T08:00:00Z"
+                    confidence:
+                      level: "medium"
+                      reasons:
+                        - "Forecast model; 24h MAPE ~6%"
+                        - "Staffing data from workforce management system"
+                    warnings:
+                      - "Not medical advice. For operational planning and decision support only."
+        "401":
+          description: Missing or invalid API key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /health:
+    get:
+      operationId: healthCheck
+      summary: Readiness / health check
+      description: Returns service status and dependency health. Does not require authentication.
+      security: []
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              examples:
+                healthy:
+                  value:
+                    status: "ok"
+                    services:
+                      api: "ok"
+                      glossary: "ok (15 measures loaded)"
+                      powerbi: "configured"
+                      foundry: "configured"
+                      timestamp_utc: "2026-03-16T08:00:00Z"
+
+# ────────────────────────────────────────────────────────────────────────────
+# Components
+# ────────────────────────────────────────────────────────────────────────────
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: >
+        API key for authentication. Use value "demo" for hackathon prototype.
+        Set a strong secret in the API_KEY environment variable for production.
+
+  schemas:
+    ChatContext:
+      type: object
+      description: Optional caller-supplied context injected into the agent prompt.
+      properties:
+        facility:
+          type: string
+          nullable: true
+          example: "Demo Hospital"
+        units:
+          type: array
+          items:
+            type: string
+          example: ["ICU", "ED"]
+          description: Clinical units of interest.
+        horizon_hours:
+          type: integer
+          minimum: 1
+          maximum: 168
+          default: 24
+          description: Forecast look-ahead window in hours.
+        extra:
+          type: object
+          additionalProperties: true
+
+    ChatRequest:
+      type: object
+      required: [user_id, message]
+      properties:
+        user_id:
+          type: string
+          description: Caller identifier (non-PII label).
+          example: "copilot-studio-demo"
+        conversation_id:
+          type: string
+          nullable: true
+          description: Optional session/thread id for multi-turn conversations.
+        message:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: Natural-language clinical operations question.
+          example: "What is the current ICU census and what will it be in 24 hours?"
+        context:
+          $ref: "#/components/schemas/ChatContext"
+
+    KPI:
+      type: object
+      properties:
+        name:
+          type: string
+          example: "ICU Census (Tomorrow)"
+        value:
+          nullable: true
+          oneOf:
+            - type: number
+            - type: string
+          example: 32
+        unit:
+          type: string
+          nullable: true
+          example: "beds"
+        change_pct:
+          type: number
+          nullable: true
+          description: Period-over-period change percentage.
+
+    MeasureUsed:
+      type: object
+      required: [measure, definition]
+      properties:
+        measure:
+          type: string
+          description: DAX measure name including brackets.
+          example: "[Current Census]"
+        definition:
+          type: string
+          example: "Number of currently occupied beds at the selected time grain."
+        grain:
+          type: string
+          nullable: true
+          example: "Unit-Hour"
+        owner:
+          type: string
+          nullable: true
+          example: "Clinical Ops"
+        notes:
+          type: string
+          nullable: true
+          example: "Excludes newborn bassinets."
+
+    ConfidenceInfo:
+      type: object
+      required: [level]
+      properties:
+        level:
+          type: string
+          enum: [high, medium, low]
+        reasons:
+          type: array
+          items:
+            type: string
+
+    ChatResponse:
+      type: object
+      required: [answer]
+      properties:
+        answer:
+          type: string
+          description: Natural-language narrative for the ops leader.
+        kpis:
+          type: array
+          items:
+            $ref: "#/components/schemas/KPI"
+        measures_used:
+          type: array
+          items:
+            $ref: "#/components/schemas/MeasureUsed"
+        dax_executed:
+          type: string
+          nullable: true
+          description: DAX query sent to Power BI.
+        data_timestamp_utc:
+          type: string
+          nullable: true
+          format: date-time
+          description: ISO-8601 UTC timestamp of data retrieval.
+        confidence:
+          $ref: "#/components/schemas/ConfidenceInfo"
+        warnings:
+          type: array
+          items:
+            type: string
+          example: ["Not medical advice. For operational planning and decision support only."]
+
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: "ok"
+        services:
+          type: object
+          additionalProperties:
+            type: string
+
+    ErrorResponse:
+      type: object
+      properties:
+        detail:
+          type: string

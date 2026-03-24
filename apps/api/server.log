@@ -1,0 +1,87 @@
+INFO:     Started server process [35964]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+INFO:     127.0.0.1:63070 - "GET /health HTTP/1.1" 200 OK
+2026-03-16 15:04:51,685 [INFO] main – chat request – user=test conversation=None message=show me trends
+2026-03-16 15:04:51,686 [INFO] agent.orchestrator – Using Azure OpenAI backend (deployment: gpt-4o-2)
+2026-03-16 15:05:02,588 [INFO] azure.identity._credentials.environment – No environment configuration found.
+2026-03-16 15:05:02,635 [INFO] azure.identity._credentials.managed_identity – ManagedIdentityCredential will use IMDS
+2026-03-16 15:05:03,608 [INFO] azure.core.pipeline.policies.http_logging_policy – Request URL: 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=REDACTED&resource=REDACTED'
+Request method: 'GET'
+Request headers:
+    'User-Agent': 'azsdk-python-identity/1.19.0 Python/3.13.12 (Windows-11-10.0.26100-SP0)'
+No body was attached to the request
+2026-03-16 15:05:05,756 [INFO] azure.identity._credentials.chained – DefaultAzureCredential acquired a token from AzureCliCredential
+2026-03-16 15:05:08,643 [INFO] httpx – HTTP Request: POST https://synthea-ai-services.cognitiveservices.azure.com/openai/deployments/gpt-4o-2/chat/completions?api-version=2024-12-01-preview "HTTP/1.1 200 OK"
+2026-03-16 15:05:08,653 [INFO] main – chat response – kpis=0 measures=0 history_turns=1
+INFO:     127.0.0.1:63083 - "POST /chat HTTP/1.1" 200 OK
+2026-03-16 15:05:10,711 [INFO] main – chat request – user=test conversation=None message=compare encounters
+2026-03-16 15:05:10,712 [INFO] agent.orchestrator – Using Azure OpenAI backend (deployment: gpt-4o-2)
+2026-03-16 15:05:10,712 [INFO] azure.identity._credentials.environment – No environment configuration found.
+2026-03-16 15:05:10,713 [INFO] azure.identity._credentials.managed_identity – ManagedIdentityCredential will use IMDS
+2026-03-16 15:05:11,756 [INFO] azure.core.pipeline.policies.http_logging_policy – Request URL: 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=REDACTED&resource=REDACTED'
+Request method: 'GET'
+Request headers:
+    'User-Agent': 'azsdk-python-identity/1.19.0 Python/3.13.12 (Windows-11-10.0.26100-SP0)'
+No body was attached to the request
+2026-03-16 15:05:13,681 [INFO] azure.identity._credentials.chained – DefaultAzureCredential acquired a token from AzureCliCredential
+2026-03-16 15:05:14,550 [INFO] httpx – HTTP Request: POST https://synthea-ai-services.cognitiveservices.azure.com/openai/deployments/gpt-4o-2/chat/completions?api-version=2024-12-01-preview "HTTP/1.1 200 OK"
+2026-03-16 15:05:14,552 [WARNING] agent.orchestrator – Could not parse model JSON: Expecting value: line 1 column 1 (char 0)
+Raw: To provide you with the most relevant comparison, I need one more detail. 
+
+What would you like to compare encounters across?
+2026-03-16 15:05:14,552 [INFO] main – chat response – kpis=0 measures=0 history_turns=1
+INFO:     127.0.0.1:57117 - "POST /chat HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61272 - "GET /health HTTP/1.1" 200 OK
+2026-03-16 15:05:16,627 [INFO] main – chat request – user=test conversation=None message=what is the cost?
+2026-03-16 15:05:16,627 [INFO] agent.orchestrator – Using Azure OpenAI backend (deployment: gpt-4o-2)
+2026-03-16 15:05:16,628 [INFO] azure.identity._credentials.environment – No environment configuration found.
+2026-03-16 15:05:16,628 [INFO] azure.identity._credentials.managed_identity – ManagedIdentityCredential will use IMDS
+2026-03-16 15:05:17,552 [INFO] azure.core.pipeline.policies.http_logging_policy – Request URL: 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=REDACTED&resource=REDACTED'
+Request method: 'GET'
+Request headers:
+    'User-Agent': 'azsdk-python-identity/1.19.0 Python/3.13.12 (Windows-11-10.0.26100-SP0)'
+No body was attached to the request
+2026-03-16 15:05:19,626 [INFO] azure.identity._credentials.chained – DefaultAzureCredential acquired a token from AzureCliCredential
+2026-03-16 15:05:19,809 [INFO] httpx – HTTP Request: POST https://synthea-ai-services.cognitiveservices.azure.com/openai/deployments/gpt-4o-2/chat/completions?api-version=2024-12-01-preview "HTTP/1.1 429 Too Many Requests"
+2026-03-16 15:05:19,810 [INFO] openai._base_client – Retrying request to /chat/completions in 47.000000 seconds
+2026-03-16 15:06:08,833 [INFO] httpx – HTTP Request: POST https://synthea-ai-services.cognitiveservices.azure.com/openai/deployments/gpt-4o-2/chat/completions?api-version=2024-12-01-preview "HTTP/1.1 200 OK"
+2026-03-16 15:06:08,835 [INFO] main – chat response – kpis=0 measures=0 history_turns=1
+INFO:     127.0.0.1:60418 - "POST /chat HTTP/1.1" 200 OK
+2026-03-16 15:06:10,890 [INFO] main – chat request – user=test conversation=None message=how many inpatient encounters are there?
+2026-03-16 15:06:10,892 [INFO] agent.orchestrator – Using Azure OpenAI backend (deployment: gpt-4o-2)
+2026-03-16 15:06:10,892 [INFO] azure.identity._credentials.environment – No environment configuration found.
+2026-03-16 15:06:10,893 [INFO] azure.identity._credentials.managed_identity – ManagedIdentityCredential will use IMDS
+2026-03-16 15:06:11,549 [INFO] azure.core.pipeline.policies.http_logging_policy – Request URL: 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=REDACTED&resource=REDACTED'
+Request method: 'GET'
+Request headers:
+    'User-Agent': 'azsdk-python-identity/1.19.0 Python/3.13.12 (Windows-11-10.0.26100-SP0)'
+No body was attached to the request
+2026-03-16 15:06:13,647 [INFO] azure.identity._credentials.chained – DefaultAzureCredential acquired a token from AzureCliCredential
+2026-03-16 15:06:13,785 [INFO] httpx – HTTP Request: POST https://synthea-ai-services.cognitiveservices.azure.com/openai/deployments/gpt-4o-2/chat/completions?api-version=2024-12-01-preview "HTTP/1.1 429 Too Many Requests"
+2026-03-16 15:06:13,786 [INFO] openai._base_client – Retrying request to /chat/completions in 1.000000 seconds
+2026-03-16 15:06:15,470 [INFO] httpx – HTTP Request: POST https://synthea-ai-services.cognitiveservices.azure.com/openai/deployments/gpt-4o-2/chat/completions?api-version=2024-12-01-preview "HTTP/1.1 200 OK"
+2026-03-16 15:06:15,488 [INFO] agent.orchestrator – Tool call: glossary_search
+2026-03-16 15:06:15,557 [INFO] httpx – HTTP Request: POST https://synthea-ai-services.cognitiveservices.azure.com/openai/deployments/gpt-4o-2/chat/completions?api-version=2024-12-01-preview "HTTP/1.1 429 Too Many Requests"
+2026-03-16 15:06:15,558 [INFO] openai._base_client – Retrying request to /chat/completions in 52.000000 seconds
+2026-03-16 15:07:08,467 [INFO] httpx – HTTP Request: POST https://synthea-ai-services.cognitiveservices.azure.com/openai/deployments/gpt-4o-2/chat/completions?api-version=2024-12-01-preview "HTTP/1.1 200 OK"
+2026-03-16 15:07:08,468 [INFO] agent.orchestrator – Tool call: powerbi_execute_dax
+2026-03-16 15:07:08,468 [INFO] agent.tools_powerbi – PBI_CLIENT_SECRET not set — using DefaultAzureCredential for Power BI token.
+2026-03-16 15:07:08,469 [INFO] azure.identity._credentials.environment – No environment configuration found.
+2026-03-16 15:07:08,469 [INFO] azure.identity._credentials.managed_identity – ManagedIdentityCredential will use IMDS
+2026-03-16 15:07:08,469 [INFO] azure.core.pipeline.policies.http_logging_policy – Request URL: 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=REDACTED&resource=REDACTED'
+Request method: 'GET'
+Request headers:
+    'User-Agent': 'azsdk-python-identity/1.19.0 Python/3.13.12 (Windows-11-10.0.26100-SP0)'
+No body was attached to the request
+2026-03-16 15:07:10,534 [INFO] azure.identity._credentials.chained – DefaultAzureCredential acquired a token from AzureCliCredential
+2026-03-16 15:07:11,537 [INFO] httpx – HTTP Request: POST https://synthea-ai-services.cognitiveservices.azure.com/openai/deployments/gpt-4o-2/chat/completions?api-version=2024-12-01-preview "HTTP/1.1 429 Too Many Requests"
+2026-03-16 15:07:11,538 [INFO] openai._base_client – Retrying request to /chat/completions in 4.000000 seconds
+2026-03-16 15:07:17,186 [INFO] httpx – HTTP Request: POST https://synthea-ai-services.cognitiveservices.azure.com/openai/deployments/gpt-4o-2/chat/completions?api-version=2024-12-01-preview "HTTP/1.1 200 OK"
+2026-03-16 15:07:17,188 [INFO] main – chat response – kpis=1 measures=1 history_turns=1
+INFO:     127.0.0.1:62299 - "POST /chat HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63834 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63834 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64425 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57738 - "GET /health HTTP/1.1" 200 OK

@@ -1,0 +1,431 @@
+[
+  {
+    "measure": "[Active Inpatient Encounters]",
+    "description": "Count of inpatient class encounters",
+    "grain": "encounter",
+    "owner": "clinical-ops",
+    "notes": "Filter fact_encounter where encounter_class = 'inpatient'",
+    "dax_hint": "CALCULATE(COUNTROWS(fact_encounter), fact_encounter[encounter_class] = \"inpatient\")"
+  },
+  {
+    "measure": "[Emergency Encounters]",
+    "description": "Count of emergency department encounters",
+    "grain": "encounter",
+    "owner": "clinical-ops",
+    "notes": "Filter encounter_class = 'emergency'",
+    "dax_hint": "CALCULATE(COUNTROWS(fact_encounter), fact_encounter[encounter_class] = \"emergency\")"
+  },
+  {
+    "measure": "[Total Encounters]",
+    "description": "Total encounters across all care settings",
+    "grain": "encounter",
+    "owner": "clinical-ops",
+    "notes": "No filter — counts all rows in fact_encounter",
+    "dax_hint": "COUNTROWS(fact_encounter)"
+  },
+  {
+    "measure": "[Average LOS Hours]",
+    "description": "Average length of stay in hours across all encounters",
+    "grain": "encounter",
+    "owner": "clinical-ops",
+    "notes": "AVERAGEX over length_of_stay_hours",
+    "dax_hint": "AVERAGEX(fact_encounter, fact_encounter[length_of_stay_hours])"
+  },
+  {
+    "measure": "[Inpatient Average LOS Hours]",
+    "description": "Average length of stay in hours for inpatient encounters only",
+    "grain": "inpatient encounter",
+    "owner": "clinical-ops",
+    "notes": "Filter inpatient then average LOS",
+    "dax_hint": "CALCULATE(AVERAGEX(fact_encounter, fact_encounter[length_of_stay_hours]), fact_encounter[encounter_class] = \"inpatient\")"
+  },
+  {
+    "measure": "[Urgent Care Encounters]",
+    "description": "Count of urgent care encounters",
+    "grain": "encounter",
+    "owner": "clinical-ops",
+    "notes": "encounter_class = 'urgentcare'",
+    "dax_hint": "CALCULATE(COUNTROWS(fact_encounter), fact_encounter[encounter_class] = \"urgentcare\")"
+  },
+  {
+    "measure": "[Encounter Volume by Class]",
+    "description": "Breakdown of encounter count grouped by care setting (encounter_class)",
+    "grain": "encounter_class",
+    "owner": "clinical-ops",
+    "notes": "Use SUMMARIZECOLUMNS on fact_encounter[encounter_class] — this relationship is active",
+    "dax_hint": "SUMMARIZECOLUMNS(fact_encounter[encounter_class], \"Encounters\", COUNTROWS(fact_encounter), \"Avg_LOS\", AVERAGEX(fact_encounter, fact_encounter[length_of_stay_hours]))"
+  },
+  {
+    "measure": "[Total Claim Cost]",
+    "description": "Sum of total_claim_cost across all encounters",
+    "grain": "encounter",
+    "owner": "finance",
+    "notes": "Sum of fact_encounter[total_claim_cost]",
+    "dax_hint": "SUMX(fact_encounter, fact_encounter[total_claim_cost])"
+  },
+  {
+    "measure": "[Payer Coverage Rate]",
+    "description": "Ratio of total payer_coverage to total_claim_cost (as a decimal)",
+    "grain": "encounter",
+    "owner": "finance",
+    "notes": "DIVIDE(SUM(payer_coverage), SUM(total_claim_cost))",
+    "dax_hint": "DIVIDE(SUMX(fact_encounter, fact_encounter[payer_coverage]), SUMX(fact_encounter, fact_encounter[total_claim_cost]))"
+  },
+  {
+    "measure": "[Total Patients]",
+    "description": "Distinct patient count across all encounters",
+    "grain": "patient",
+    "owner": "clinical-ops",
+    "notes": "DISTINCTCOUNT on fact_encounter[patient_id]",
+    "dax_hint": "DISTINCTCOUNT(fact_encounter[patient_id])"
+  },
+  {
+    "measure": "[Provider Encounter Volume]",
+    "description": "Encounter count grouped by provider name. Note: specialty column is NULL in all records.",
+    "grain": "provider",
+    "owner": "clinical-ops",
+    "notes": "Use GROUPBY+LOOKUPVALUE since dim_provider relationship may be inactive",
+    "dax_hint": "GROUPBY(ADDCOLUMNS(fact_encounter, \"@Provider\", LOOKUPVALUE(dim_provider[provider_name], dim_provider[provider_id], fact_encounter[provider_id])), [@Provider], \"Encounters\", COUNTX(CURRENTGROUP(), fact_encounter[encounter_id]))"
+  },
+  {
+    "measure": "[SNF Encounters]",
+    "description": "Count of skilled nursing facility encounters",
+    "grain": "encounter",
+    "owner": "clinical-ops",
+    "notes": "encounter_class = 'snf'",
+    "dax_hint": "CALCULATE(COUNTROWS(fact_encounter), fact_encounter[encounter_class] = \"snf\")"
+  },
+  {
+    "measure": "[Ambulatory Encounters]",
+    "description": "Count of ambulatory (outpatient clinic) encounters",
+    "grain": "encounter",
+    "owner": "clinical-ops",
+    "notes": "encounter_class = 'ambulatory'",
+    "dax_hint": "CALCULATE(COUNTROWS(fact_encounter), fact_encounter[encounter_class] = \"ambulatory\")"
+  },
+  {
+    "measure": "[Encounters by Year]",
+    "description": "Year-over-year encounter volume trend using GROUPBY on encounter_date year",
+    "grain": "year",
+    "owner": "clinical-ops",
+    "notes": "CRITICAL: Use GROUPBY+ADDCOLUMNS since dim_date relationship is inactive. Use YEAR(fact_encounter[encounter_date]) not dim_date[year]",
+    "dax_hint": "GROUPBY(ADDCOLUMNS(fact_encounter, \"@Year\", YEAR(fact_encounter[encounter_date])), [@Year], \"Encounters\", COUNTX(CURRENTGROUP(), fact_encounter[encounter_id]))"
+  },
+  {
+    "measure": "[Payer Cost Breakdown]",
+    "description": "Total claim cost and payer coverage grouped by payer name",
+    "grain": "payer",
+    "owner": "finance",
+    "notes": "CRITICAL: dim_payer relationship is inactive. Use GROUPBY+LOOKUPVALUE — do NOT use SUMMARIZECOLUMNS(dim_payer[payer_name], ...) which returns wrong totals",
+    "dax_hint": "GROUPBY(ADDCOLUMNS(fact_encounter, \"@Payer\", LOOKUPVALUE(dim_payer[payer_name], dim_payer[payer_id], fact_encounter[payer_id])), [@Payer], \"Encounters\", COUNTX(CURRENTGROUP(), fact_encounter[encounter_id]), \"Total_Cost\", SUMX(CURRENTGROUP(), fact_encounter[total_claim_cost]), \"Coverage\", SUMX(CURRENTGROUP(), fact_encounter[payer_coverage]))"
+  },
+  {
+    "measure": "[Encounter Volume by Gender]",
+    "description": "Encounter count split by patient gender (M / F)",
+    "grain": "gender",
+    "owner": "clinical-ops",
+    "notes": "CRITICAL: dim_patient relationship is inactive. Use GROUPBY+LOOKUPVALUE on dim_patient[gender]",
+    "dax_hint": "GROUPBY(ADDCOLUMNS(fact_encounter, \"@Gender\", LOOKUPVALUE(dim_patient[gender], dim_patient[patient_id], fact_encounter[patient_id])), [@Gender], \"Encounters\", COUNTX(CURRENTGROUP(), fact_encounter[encounter_id]), \"Avg_LOS\", AVERAGEX(CURRENTGROUP(), fact_encounter[length_of_stay_hours]))"
+  },
+  {
+    "measure": "[Encounter Volume by Race]",
+    "description": "Encounter count split by patient race (white, black, asian, etc.)",
+    "grain": "race",
+    "owner": "clinical-ops",
+    "notes": "CRITICAL: Use GROUPBY+LOOKUPVALUE on dim_patient[race]",
+    "dax_hint": "GROUPBY(ADDCOLUMNS(fact_encounter, \"@Race\", LOOKUPVALUE(dim_patient[race], dim_patient[patient_id], fact_encounter[patient_id])), [@Race], \"Encounters\", COUNTX(CURRENTGROUP(), fact_encounter[encounter_id]))"
+  },
+  {
+    "measure": "[Encounter Volume by Ethnicity]",
+    "description": "Encounter count split by patient ethnicity (hispanic / nonhispanic)",
+    "grain": "ethnicity",
+    "owner": "clinical-ops",
+    "notes": "CRITICAL: Use GROUPBY+LOOKUPVALUE on dim_patient[ethnicity]",
+    "dax_hint": "GROUPBY(ADDCOLUMNS(fact_encounter, \"@Ethnicity\", LOOKUPVALUE(dim_patient[ethnicity], dim_patient[patient_id], fact_encounter[patient_id])), [@Ethnicity], \"Encounters\", COUNTX(CURRENTGROUP(), fact_encounter[encounter_id]))"
+  },
+  {
+    "measure": "[Average Systolic Blood Pressure]",
+    "description": "Average systolic blood pressure (mmHg) across all recorded observations",
+    "grain": "observation",
+    "owner": "clinical-quality",
+    "notes": "Filter fact_observation where observation_desc = 'Systolic Blood Pressure'",
+    "dax_hint": "AVERAGEX(FILTER(fact_observation, fact_observation[observation_desc] = \"Systolic Blood Pressure\"), fact_observation[value_num])"
+  },
+  {
+    "measure": "[Average Diastolic Blood Pressure]",
+    "description": "Average diastolic blood pressure (mmHg)",
+    "grain": "observation",
+    "owner": "clinical-quality",
+    "notes": "Filter fact_observation where observation_desc = 'Diastolic Blood Pressure'",
+    "dax_hint": "AVERAGEX(FILTER(fact_observation, fact_observation[observation_desc] = \"Diastolic Blood Pressure\"), fact_observation[value_num])"
+  },
+  {
+    "measure": "[Average BMI]",
+    "description": "Average body mass index (kg/m2) across clinical observations",
+    "grain": "observation",
+    "owner": "clinical-quality",
+    "notes": "Filter fact_observation on 'Body mass index (BMI) [Ratio]'",
+    "dax_hint": "AVERAGEX(FILTER(fact_observation, fact_observation[observation_desc] = \"Body mass index (BMI) [Ratio]\"), fact_observation[value_num])"
+  },
+  {
+    "measure": "[Average Pain Score]",
+    "description": "Average patient-reported pain score (0-10 verbal numeric rating scale)",
+    "grain": "observation",
+    "owner": "clinical-quality",
+    "notes": "Filter fact_observation on 'Pain severity - 0-10 verbal numeric rating [Score] - Reported'",
+    "dax_hint": "AVERAGEX(FILTER(fact_observation, fact_observation[observation_desc] = \"Pain severity - 0-10 verbal numeric rating [Score] - Reported\"), fact_observation[value_num])"
+  },
+  {
+    "measure": "[Average GAD-7 Score]",
+    "description": "Average Generalized Anxiety Disorder 7-item (GAD-7) mental health screening score",
+    "grain": "observation",
+    "owner": "behavioral-health",
+    "notes": "Filter fact_observation on 'Generalized anxiety disorder 7 item (GAD-7) total score [Reported.PHQ]'",
+    "dax_hint": "AVERAGEX(FILTER(fact_observation, fact_observation[observation_desc] = \"Generalized anxiety disorder 7 item (GAD-7) total score [Reported.PHQ]\"), fact_observation[value_num])"
+  },
+  {
+    "measure": "[Average Patient Age]",
+    "description": "Average patient age in years using birth_year vs 2025",
+    "grain": "patient",
+    "owner": "clinical-ops",
+    "notes": "Use AVERAGEX over dim_patient with 2025 - birth_year",
+    "dax_hint": "AVERAGEX(dim_patient, 2025 - dim_patient[birth_year])"
+  },
+  {
+    "measure": "[Average Encounter Cost by Class]",
+    "description": "Average and total claim cost per encounter grouped by encounter class",
+    "grain": "encounter_class",
+    "owner": "finance",
+    "notes": "Use SUMMARIZECOLUMNS on encounter_class — this relationship IS active",
+    "dax_hint": "SUMMARIZECOLUMNS(fact_encounter[encounter_class], \"Avg_Cost\", AVERAGEX(fact_encounter, fact_encounter[total_claim_cost]), \"Total_Cost\", SUMX(fact_encounter, fact_encounter[total_claim_cost]))"
+  },
+  {
+    "measure": "[No Insurance Encounters]",
+    "description": "Count of encounters where payer is NO_INSURANCE (uninsured patients)",
+    "grain": "encounter",
+    "owner": "finance",
+    "notes": "Filter via LOOKUPVALUE — dim_payer relationship is inactive",
+    "dax_hint": "COUNTROWS(FILTER(ADDCOLUMNS(fact_encounter, \"@Payer\", LOOKUPVALUE(dim_payer[payer_name], dim_payer[payer_id], fact_encounter[payer_id])), [@Payer] = \"NO_INSURANCE\"))"
+  },
+  {
+    "measure": "[Medicaid Encounters]",
+    "description": "Count of encounters covered by Medicaid",
+    "grain": "encounter",
+    "owner": "finance",
+    "notes": "Filter via LOOKUPVALUE on dim_payer[payer_name] = 'Medicaid'",
+    "dax_hint": "COUNTROWS(FILTER(ADDCOLUMNS(fact_encounter, \"@Payer\", LOOKUPVALUE(dim_payer[payer_name], dim_payer[payer_id], fact_encounter[payer_id])), [@Payer] = \"Medicaid\"))"
+  },
+  {
+    "measure": "[Medicare Encounters]",
+    "description": "Count of encounters covered by Medicare",
+    "grain": "encounter",
+    "owner": "finance",
+    "notes": "Filter via LOOKUPVALUE on dim_payer[payer_name] = 'Medicare'",
+    "dax_hint": "COUNTROWS(FILTER(ADDCOLUMNS(fact_encounter, \"@Payer\", LOOKUPVALUE(dim_payer[payer_name], dim_payer[payer_id], fact_encounter[payer_id])), [@Payer] = \"Medicare\"))"
+  },
+  {
+    "measure": "[Hospice Encounters]",
+    "description": "Count of hospice encounters",
+    "grain": "encounter",
+    "owner": "clinical-ops",
+    "notes": "encounter_class = 'hospice'",
+    "dax_hint": "CALCULATE(COUNTROWS(fact_encounter), fact_encounter[encounter_class] = \"hospice\")"
+  },
+  {
+    "measure": "[Virtual Encounters]",
+    "description": "Count of virtual/telehealth encounters",
+    "grain": "encounter",
+    "owner": "clinical-ops",
+    "notes": "encounter_class = 'virtual'",
+    "dax_hint": "CALCULATE(COUNTROWS(fact_encounter), fact_encounter[encounter_class] = \"virtual\")"
+  },
+  {
+    "measure": "[Recent Encounters Last 5 Years]",
+    "description": "Year-by-year encounter volume for the last 5 years (2020-2025)",
+    "grain": "year",
+    "owner": "clinical-ops",
+    "notes": "Use fact_encounter[encounter_year] column (pre-computed) for clean year filtering. New model: SUMMARIZECOLUMNS(fact_encounter[encounter_year], ...) works because encounter_year is on the fact table itself.",
+    "dax_hint": "EVALUATE FILTER(SUMMARIZECOLUMNS(fact_encounter[encounter_year], \"Encounters\", COUNTROWS(fact_encounter)), fact_encounter[encounter_year] >= 2020)"
+  },
+
+  {
+    "measure": "[Readmission Rate 30-Day]",
+    "description": "Percentage of inpatient/emergency encounters that are 30-day readmissions",
+    "grain": "encounter",
+    "owner": "clinical-quality",
+    "notes": "fact_encounter[is_readmission_30d] is a pre-computed boolean column. Use DIVIDE for the rate.",
+    "dax_hint": "EVALUATE ROW(\"Readmissions\", CALCULATE(COUNTROWS(fact_encounter), fact_encounter[is_readmission_30d] = TRUE()), \"Total Acute\", CALCULATE(COUNTROWS(fact_encounter), fact_encounter[encounter_class] IN {\"inpatient\", \"emergency\"}), \"Readmission Rate %\", DIVIDE(CALCULATE(COUNTROWS(fact_encounter), fact_encounter[is_readmission_30d] = TRUE()), CALCULATE(COUNTROWS(fact_encounter), fact_encounter[encounter_class] IN {\"inpatient\", \"emergency\"})) * 100)"
+  },
+  {
+    "measure": "[Net Patient Cost]",
+    "description": "Total out-of-pocket patient financial exposure (total_claim_cost minus payer_coverage)",
+    "grain": "encounter",
+    "owner": "finance",
+    "notes": "net_patient_cost is pre-computed on fact_encounter. Represents patient financial responsibility.",
+    "dax_hint": "EVALUATE ROW(\"Total Net Patient Cost\", SUMX(fact_encounter, fact_encounter[net_patient_cost]), \"Avg Net Patient Cost\", AVERAGEX(fact_encounter, fact_encounter[net_patient_cost]))"
+  },
+  {
+    "measure": "[LOS Days by Care Setting]",
+    "description": "Average length of stay in days broken down by care setting group",
+    "grain": "encounter",
+    "owner": "clinical-ops",
+    "notes": "Use fact_encounter[los_days] (pre-computed, = length_of_stay_hours / 24). Group by care_setting_group.",
+    "dax_hint": "EVALUATE SUMMARIZECOLUMNS(fact_encounter[care_setting_group], \"Avg LOS Days\", AVERAGEX(fact_encounter, fact_encounter[los_days]), \"Encounters\", COUNTROWS(fact_encounter))"
+  },
+  {
+    "measure": "[Age Group Encounter Mix]",
+    "description": "Encounter volume broken down by patient age group at time of encounter",
+    "grain": "encounter",
+    "owner": "clinical-ops",
+    "notes": "Use fact_encounter[age_group_at_encounter] — pre-computed at encounter time. Groups: 0-17, 18-34, 35-49, 50-64, 65+.",
+    "dax_hint": "EVALUATE SUMMARIZECOLUMNS(fact_encounter[age_group_at_encounter], \"Encounters\", COUNTROWS(fact_encounter), \"Avg Cost\", AVERAGEX(fact_encounter, fact_encounter[total_claim_cost]))"
+  },
+  {
+    "measure": "[Encounters by Specialty]",
+    "description": "Encounter count and average cost by provider specialty",
+    "grain": "encounter",
+    "owner": "clinical-ops",
+    "notes": "dim_provider[specialty] is now populated. Join via fact_encounter[provider_id] → dim_provider[provider_id] (ACTIVE relationship in new model).",
+    "dax_hint": "EVALUATE SUMMARIZECOLUMNS(dim_provider[specialty], \"Encounters\", COUNTROWS(fact_encounter), \"Avg Cost\", AVERAGEX(fact_encounter, fact_encounter[total_claim_cost]))"
+  },
+  {
+    "measure": "[Encounters by Organization]",
+    "description": "Encounter volume and total revenue by care site / organization",
+    "grain": "encounter",
+    "owner": "finance",
+    "notes": "dim_organization is a new dimension. Join via fact_encounter[organization_id].",
+    "dax_hint": "EVALUATE SUMMARIZECOLUMNS(dim_organization[org_name], dim_organization[city], \"Encounters\", COUNTROWS(fact_encounter), \"Total Cost\", SUMX(fact_encounter, fact_encounter[total_claim_cost]))"
+  },
+
+  {
+    "measure": "[Total Active Conditions]",
+    "description": "Count of currently active (unresolved) conditions across all patients",
+    "grain": "condition",
+    "owner": "clinical-quality",
+    "notes": "fact_condition[is_active] = TRUE when condition_stop is NULL.",
+    "dax_hint": "EVALUATE ROW(\"Active Conditions\", CALCULATE(COUNTROWS(fact_condition), fact_condition[is_active] = TRUE()), \"Unique Affected Patients\", CALCULATE(DISTINCTCOUNT(fact_condition[patient_id]), fact_condition[is_active] = TRUE()))"
+  },
+  {
+    "measure": "[Patients with Chronic Conditions]",
+    "description": "Count of distinct patients who have at least one chronic condition diagnosis",
+    "grain": "patient",
+    "owner": "clinical-quality",
+    "notes": "fact_condition[is_chronic] is pre-computed from SNOMED chronic code list.",
+    "dax_hint": "EVALUATE ROW(\"Chronic Patients\", CALCULATE(DISTINCTCOUNT(fact_condition[patient_id]), fact_condition[is_chronic] = TRUE()), \"Total Patients\", DISTINCTCOUNT(fact_condition[patient_id]), \"Chronic Rate %\", DIVIDE(CALCULATE(DISTINCTCOUNT(fact_condition[patient_id]), fact_condition[is_chronic] = TRUE()), DISTINCTCOUNT(fact_condition[patient_id])) * 100)"
+  },
+  {
+    "measure": "[Top Conditions by Volume]",
+    "description": "Most frequently diagnosed conditions ranked by occurrence count",
+    "grain": "condition",
+    "owner": "clinical-quality",
+    "notes": "Group by condition_desc, order descending. Use dim_diagnosis[clinical_category] for category breakdowns.",
+    "dax_hint": "EVALUATE TOPN(20, SUMMARIZECOLUMNS(fact_condition[condition_desc], dim_diagnosis[clinical_category], dim_diagnosis[is_chronic], \"Count\", COUNTROWS(fact_condition)), [Count], DESC)"
+  },
+  {
+    "measure": "[Conditions by Clinical Category]",
+    "description": "Condition count and unique patients broken down by clinical category",
+    "grain": "condition",
+    "owner": "clinical-quality",
+    "notes": "dim_diagnosis[clinical_category]: Cardiovascular, Endocrine & Metabolic, Behavioral Health, Respiratory, Oncology, etc.",
+    "dax_hint": "EVALUATE SUMMARIZECOLUMNS(dim_diagnosis[clinical_category], \"Conditions\", COUNTROWS(fact_condition), \"Patients\", DISTINCTCOUNT(fact_condition[patient_id]), \"Chronic Pct\", DIVIDE(CALCULATE(COUNTROWS(fact_condition), fact_condition[is_chronic] = TRUE()), COUNTROWS(fact_condition)) * 100)"
+  },
+  {
+    "measure": "[Average Conditions per Patient]",
+    "description": "Average number of distinct conditions per patient (comorbidity burden)",
+    "grain": "patient",
+    "owner": "clinical-quality",
+    "notes": "Higher values indicate higher comorbidity. Use active + chronic sub-filters for risk stratification.",
+    "dax_hint": "EVALUATE ROW(\"Avg Conditions per Patient\", DIVIDE(COUNTROWS(fact_condition), DISTINCTCOUNT(fact_condition[patient_id])), \"Avg Chronic Conditions per Patient\", DIVIDE(CALCULATE(COUNTROWS(fact_condition), fact_condition[is_chronic] = TRUE()), DISTINCTCOUNT(fact_condition[patient_id])))"
+  },
+
+  {
+    "measure": "[Total Medication Cost]",
+    "description": "Total medication spend across all prescription orders",
+    "grain": "medication order",
+    "owner": "finance",
+    "notes": "Sums fact_medication_order[total_cost].",
+    "dax_hint": "EVALUATE ROW(\"Total Medication Cost\", SUMX(fact_medication_order, fact_medication_order[total_cost]), \"Avg Cost per Order\", AVERAGEX(fact_medication_order, fact_medication_order[total_cost]), \"Total Patient Medication Cost\", SUMX(fact_medication_order, fact_medication_order[patient_cost]))"
+  },
+  {
+    "measure": "[Average Medications per Patient]",
+    "description": "Average number of distinct medication orders per patient (polypharmacy indicator)",
+    "grain": "patient",
+    "owner": "clinical-quality",
+    "notes": "High values (>5) may indicate polypharmacy risk.",
+    "dax_hint": "EVALUATE ROW(\"Total Orders\", COUNTROWS(fact_medication_order), \"Unique Patients\", DISTINCTCOUNT(fact_medication_order[patient_id]), \"Avg Medications per Patient\", DIVIDE(COUNTROWS(fact_medication_order), DISTINCTCOUNT(fact_medication_order[patient_id])))"
+  },
+  {
+    "measure": "[Medications by Category]",
+    "description": "Prescription volume and cost broken down by medication category",
+    "grain": "medication order",
+    "owner": "finance",
+    "notes": "medication_category: Diabetes, Hypertension, Lipid-Lowering, Opioid, Antidepressant, Antibiotic, Respiratory, Analgesic / NSAID, Other.",
+    "dax_hint": "EVALUATE SUMMARIZECOLUMNS(fact_medication_order[medication_category], \"Orders\", COUNTROWS(fact_medication_order), \"Total Cost\", SUMX(fact_medication_order, fact_medication_order[total_cost]), \"Avg Cost\", AVERAGEX(fact_medication_order, fact_medication_order[total_cost]))"
+  },
+  {
+    "measure": "[Opioid Prescription Volume]",
+    "description": "Count of opioid medication orders (risk and stewardship monitoring)",
+    "grain": "medication order",
+    "owner": "clinical-quality",
+    "notes": "Filter fact_medication_order[medication_category] = 'Opioid'. Use for opioid stewardship reporting.",
+    "dax_hint": "EVALUATE ROW(\"Opioid Orders\", CALCULATE(COUNTROWS(fact_medication_order), fact_medication_order[medication_category] = \"Opioid\"), \"Unique Patients on Opioids\", CALCULATE(DISTINCTCOUNT(fact_medication_order[patient_id]), fact_medication_order[medication_category] = \"Opioid\"))"
+  },
+  {
+    "measure": "[Active Medications Count]",
+    "description": "Count of currently active (no stop date) medication orders",
+    "grain": "medication order",
+    "owner": "clinical-quality",
+    "notes": "fact_medication_order[is_active] = TRUE when med_stop is NULL.",
+    "dax_hint": "CALCULATE(COUNTROWS(fact_medication_order), fact_medication_order[is_active] = TRUE())"
+  },
+
+  {
+    "measure": "[Total Procedure Cost]",
+    "description": "Total cost of all procedures performed",
+    "grain": "procedure",
+    "owner": "finance",
+    "notes": "Sums fact_procedure[base_cost].",
+    "dax_hint": "EVALUATE ROW(\"Total Procedure Cost\", SUMX(fact_procedure, fact_procedure[base_cost]), \"Avg Procedure Cost\", AVERAGEX(fact_procedure, fact_procedure[base_cost]), \"Procedure Count\", COUNTROWS(fact_procedure))"
+  },
+  {
+    "measure": "[Procedures by Category]",
+    "description": "Procedure count and cost by category",
+    "grain": "procedure",
+    "owner": "finance",
+    "notes": "procedure_category: Assessment & Screening, Surgery, Diagnostic Imaging, Laboratory, Therapy & Rehabilitation, Immunization, Endoscopy, Dialysis, Other.",
+    "dax_hint": "EVALUATE SUMMARIZECOLUMNS(fact_procedure[procedure_category], \"Procedures\", COUNTROWS(fact_procedure), \"Total Cost\", SUMX(fact_procedure, fact_procedure[base_cost]), \"Avg Cost\", AVERAGEX(fact_procedure, fact_procedure[base_cost]))"
+  },
+  {
+    "measure": "[Average Procedures per Encounter]",
+    "description": "Average number of procedures performed per encounter",
+    "grain": "encounter",
+    "owner": "clinical-ops",
+    "notes": "Join fact_procedure to fact_encounter via encounter_id.",
+    "dax_hint": "EVALUATE ROW(\"Total Procedures\", COUNTROWS(fact_procedure), \"Unique Encounters with Procedures\", DISTINCTCOUNT(fact_procedure[encounter_id]), \"Avg Procedures per Encounter\", DIVIDE(COUNTROWS(fact_procedure), DISTINCTCOUNT(fact_procedure[encounter_id])))"
+  },
+  {
+    "measure": "[Top Procedures by Volume]",
+    "description": "Most frequently performed procedures ranked by count",
+    "grain": "procedure",
+    "owner": "clinical-ops",
+    "notes": "Limit to top 20 procedures for display.",
+    "dax_hint": "EVALUATE TOPN(20, SUMMARIZECOLUMNS(fact_procedure[procedure_desc], fact_procedure[procedure_category], \"Count\", COUNTROWS(fact_procedure), \"Avg Cost\", AVERAGEX(fact_procedure, fact_procedure[base_cost])), [Count], DESC)"
+  },
+
+  {
+    "measure": "[Cholesterol and Lipid Panel Average]",
+    "description": "Average total cholesterol, LDL, HDL, and triglycerides across all observations",
+    "grain": "observation",
+    "owner": "clinical-quality",
+    "notes": "Filter fact_observation by observation_desc patterns for lipid values. vital_group = 'Lipids'.",
+    "dax_hint": "EVALUATE ROW(\"Avg Total Cholesterol\", AVERAGEX(FILTER(fact_observation, fact_observation[vital_group] = \"Lipids\" && SEARCH(\"Total Cholesterol\", fact_observation[observation_desc], 1, 0) > 0), fact_observation[value_num]), \"Avg LDL\", AVERAGEX(FILTER(fact_observation, SEARCH(\"Low Density\", fact_observation[observation_desc], 1, 0) > 0), fact_observation[value_num]), \"Avg HDL\", AVERAGEX(FILTER(fact_observation, SEARCH(\"High Density\", fact_observation[observation_desc], 1, 0) > 0), fact_observation[value_num]))"
+  },
+  {
+    "measure": "[Average HbA1c]",
+    "description": "Average hemoglobin A1c value across all observations (diabetes management indicator)",
+    "grain": "observation",
+    "owner": "clinical-quality",
+    "notes": "Filter fact_observation where observation_desc contains 'A1c' or 'Hemoglobin A'. vital_group = 'Glucose / A1C'.",
+    "dax_hint": "EVALUATE ROW(\"Avg HbA1c %\", AVERAGEX(FILTER(fact_observation, fact_observation[vital_group] = \"Glucose / A1C\" && SEARCH(\"A1c\", fact_observation[observation_desc], 1, 0) > 0), fact_observation[value_num]))"
+  }
+]
