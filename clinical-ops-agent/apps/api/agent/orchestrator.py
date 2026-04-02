@@ -15,13 +15,14 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 from datetime import datetime, timezone
 from typing import Any
 
 from .models import (
-    ChatRequest, ChatResponse, ClarificationOption, ClarificationRequest,
-    ConfidenceInfo, KPI, MeasureUsed,
+    AnomalyFlag, ChatRequest, ChatResponse, ClarificationOption, ClarificationRequest,
+    ConfidenceInfo, KPI, MeasureUsed, ScenarioResult,
 )
 from .prompts import OPENAI_TOOLS, TOOLS, build_system_prompt
 from .tools_glossary import glossary_search
@@ -32,6 +33,81 @@ logger = logging.getLogger(__name__)
 _MAX_TOOL_ROUNDS = int(os.environ.get("AGENT_MAX_TOOL_ROUNDS", "6"))
 # Max user/assistant pairs to retain in rolling window (keeps context manageable)
 _MAX_HISTORY_PAIRS = int(os.environ.get("AGENT_MAX_HISTORY_PAIRS", "10"))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Local scenario simulation (no Power BI call needed)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _run_scenario_simulate(inputs: dict[str, Any]) -> str:
+    """Compute the impact of a hypothetical scenario on census, occupancy, and staffing."""
+    unit = inputs.get("unit", "Unknown")
+    kpis = inputs.get("current_kpis", {})
+    adj = inputs.get("adjustments", {})
+    assumptions = inputs.get("assumptions", "")
+
+    current_census = float(kpis.get("current_census", 0))
+    bed_capacity = float(kpis.get("bed_capacity", 1))
+    scheduled_staff = float(kpis.get("scheduled_staff", 0))
+    target_ratio = float(kpis.get("target_ratio", 1))
+    expected_discharges = float(kpis.get("expected_discharges", 0))
+
+    additional_admits = float(adj.get("additional_admits", 0))
+    staff_callouts = float(adj.get("staff_callouts", 0))
+    discharge_adjustment = float(adj.get("discharge_adjustment", 0))
+    transfer_in = float(adj.get("transfer_in", 0))
+    transfer_out = float(adj.get("transfer_out", 0))
+
+    # Current-state calculations
+    current_occupancy = current_census / bed_capacity if bed_capacity else 0
+    current_required = math.ceil(current_census / target_ratio) if target_ratio else 0
+    current_staff_variance = scheduled_staff - current_required
+
+    # Adjusted state
+    adj_census = (
+        current_census
+        + additional_admits
+        + transfer_in
+        - transfer_out
+        - discharge_adjustment   # negative adj = fewer discharges → census rises
+    )
+    adj_occupancy = adj_census / bed_capacity if bed_capacity else 0
+    adj_staff = scheduled_staff - staff_callouts
+    adj_required = math.ceil(adj_census / target_ratio) if target_ratio else 0
+    adj_staff_variance = adj_staff - adj_required
+
+    thresholds: list[str] = []
+    if adj_occupancy > 0.95:
+        thresholds.append("occupancy > 95% (crisis)")
+    elif adj_occupancy > 0.85:
+        thresholds.append("occupancy > 85% (strain)")
+    if adj_staff_variance < 0:
+        thresholds.append(f"staff_variance < 0 (shortfall of {abs(adj_staff_variance):.0f} FTEs)")
+
+    result = {
+        "unit": unit,
+        "assumptions": assumptions,
+        "before": {
+            "census": current_census,
+            "bed_capacity": bed_capacity,
+            "occupancy_pct": round(current_occupancy * 100, 1),
+            "scheduled_staff": scheduled_staff,
+            "required_staff": current_required,
+            "staff_variance": current_staff_variance,
+            "expected_discharges": expected_discharges,
+        },
+        "after": {
+            "census": adj_census,
+            "bed_capacity": bed_capacity,
+            "occupancy_pct": round(adj_occupancy * 100, 1),
+            "scheduled_staff": adj_staff,
+            "required_staff": adj_required,
+            "staff_variance": adj_staff_variance,
+            "expected_discharges": expected_discharges + discharge_adjustment,
+        },
+        "thresholds_crossed": thresholds,
+    }
+    return json.dumps(result, ensure_ascii=False)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -56,12 +132,31 @@ def _dispatch_tool(name: str, inputs: dict[str, Any]) -> str:
         result = execute_dax(dax)
         return json.dumps(result, ensure_ascii=False, default=str)
 
+    if name == "scenario_simulate":
+        return _run_scenario_simulate(inputs)
+
     return json.dumps({"error": f"Unknown tool: {name}"})
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Azure OpenAI backend
 # ─────────────────────────────────────────────────────────────────────────────
+
+def _make_httpx_client() -> "httpx.Client":
+    """Return an httpx.Client with a verified SSL context.
+
+    Uses truststore (Windows/macOS/Linux native cert store) so no CA file is needed.
+    Falls back to httpx defaults if truststore is not available.
+    """
+    import ssl
+    import httpx
+    try:
+        import truststore
+        ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        return httpx.Client(verify=ctx)
+    except Exception:
+        return httpx.Client()
+
 
 def _run_azure_openai(
     system: str,
@@ -75,12 +170,14 @@ def _run_azure_openai(
     deployment = os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-4.1")
     api_version = os.environ.get("AZURE_OPENAI_API_VERSION", "2025-01-01-preview")
     api_key = os.environ.get("AZURE_OPENAI_API_KEY")
+    http_client = _make_httpx_client()
 
     if api_key:
         client = AzureOpenAI(
             azure_endpoint=endpoint,
             api_key=api_key,
             api_version=api_version,
+            http_client=http_client,
         )
     else:
         from azure.identity import DefaultAzureCredential, get_bearer_token_provider
@@ -92,6 +189,7 @@ def _run_azure_openai(
             azure_endpoint=endpoint,
             azure_ad_token_provider=token_provider,
             api_version=api_version,
+            http_client=http_client,
         )
 
     # Build message list: system + rolling history + current user turn
@@ -262,6 +360,22 @@ def _parse_response(raw: str) -> ChatResponse:
             options=opts,
         )
 
+    # Parse predictive fields
+    anomalies: list[AnomalyFlag] = []
+    for a in data.get("anomalies", []):
+        try:
+            anomalies.append(AnomalyFlag(**a))
+        except Exception:
+            pass
+
+    scenario: ScenarioResult | None = None
+    scenario_raw = data.get("scenario")
+    if isinstance(scenario_raw, dict):
+        try:
+            scenario = ScenarioResult(**scenario_raw)
+        except Exception:
+            pass
+
     return ChatResponse(
         answer=data.get("answer", ""),
         kpis=kpis,
@@ -273,6 +387,10 @@ def _parse_response(raw: str) -> ChatResponse:
         confidence=confidence,
         warnings=warnings,
         clarification_needed=clarification_needed,
+        anomalies=anomalies,
+        recommended_actions=data.get("recommended_actions", []),
+        scenario=scenario,
+        forecast_horizon=data.get("forecast_horizon"),
     )
 
 

@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.env
+*.log
+.venv/
+# VS Code / extension cache artifacts
+apps/api/agent/.stubs/
+apps/api/agent/.vfscache/
+apps/api/agent/.vfsmeta/
+apps/api/agent/4dabd120-bae2-445d-8f6e-5dcd242ebe79/
+# Backup files
+apps/web/index.backup.html

@@ -50,7 +50,13 @@ activity, and clinical observations — using Power BI data.
   "data_timestamp_utc": "<ISO-8601 UTC>",
   "confidence": {{"level": "high|medium|low", "reasons": ["..."]}},
   "warnings": ["Not medical advice. For operational planning and decision support only."],
-  "clarification_needed": null
+  "clarification_needed": null,
+  "anomalies": [
+    {{"metric": "...", "unit": "...", "current_value": 0.0, "baseline_avg": 0.0, "z_score": 0.0, "severity": "NORMAL|ELEVATED|CRITICAL"}}
+  ],
+  "recommended_actions": ["..."],
+  "scenario": null,
+  "forecast_horizon": "24h|48h|72h|null"
 }}
 
 ### Clarification response (use INSTEAD of querying when more context is needed):
@@ -108,9 +114,9 @@ CORRECT output:
   "clarification_needed": {{
     "question": "What would you like to compare encounters across?",
     "options": [
-      {{"label": "By care setting",  "value": "Show encounter volume broken down by care setting with average LOS"}},
+      {{"label": "By care setting",  "value": "Show encounter volume broken down by care setting with total and average cost"}},
       {{"label": "By payer",         "value": "Break down encounter count and total cost by payer name"}},
-      {{"label": "By gender",        "value": "Compare encounter volume and average LOS between male and female patients"}},
+      {{"label": "By gender",        "value": "Compare encounter volume and total cost between male and female patients"}},
       {{"label": "Year over year",   "value": "Show encounter volume year by year from 2020 to 2025"}}
     ]
   }},
@@ -188,27 +194,33 @@ Vague: "What's the cost?"
 Vague: "Compare encounters"
 → question: "What would you like to compare encounters across?"
 → options:
-  - {{"label": "By care setting", "value": "Show encounter volume broken down by care setting with average LOS"}}
+  - {{"label": "By care setting", "value": "Show encounter volume broken down by care setting with total and average cost"}}
   - {{"label": "By payer", "value": "Break down encounter count and total cost by payer name"}}
-  - {{"label": "By gender", "value": "Compare encounter volume and average LOS between male and female patients"}}
+  - {{"label": "By gender", "value": "Compare encounter volume and total cost between male and female patients"}}
   - {{"label": "Year over year", "value": "Show encounter volume year by year from 2020 to 2025"}}
 
-## Dataset Schema (Synthea HLS DirectLake — 11-Table Star Schema)
+## Dataset Schema (Synthea HLS DirectLake — Live 6-Table Model)
 
-### fact_encounter (28 columns — primary fact table)
-  encounter_id, patient_id, encounter_date, encounter_date_key (INT YYYYMMDD),
+⚠ LIVE MODEL NOTE: Only these 6 tables exist in the current dataset.
+Tables fact_condition, fact_medication_order, fact_procedure, fact_observation, dim_diagnosis
+are NOT available until the Fabric gold layer notebook is run. Do NOT generate DAX for them.
+
+### fact_encounter (15 columns — primary fact table)
+  encounter_id, patient_id, encounter_date (datetime),
   encounter_code, encounter_desc, encounter_class, encounter_type,
-  encounter_year (int), encounter_month (int), encounter_quarter (e.g. "Q1"),
   organization_id, provider_id, payer_id,
-  length_of_stay_hours (float), los_days (float = hours/24),
-  base_encounter_cost, total_claim_cost, payer_coverage, net_patient_cost,
-  age_at_encounter (int), age_group_at_encounter ("0-17","18-34","35-49","50-64","65+"),
-  care_setting_group ("Inpatient","Emergency","Outpatient","Preventive","Post-Acute","Virtual / Telehealth"),
-  is_emergency (bool), is_inpatient (bool), is_readmission_30d (bool),
+  base_encounter_cost, total_claim_cost, payer_coverage,
   reason_code, reason_desc
 
   encounter_class values: "inpatient","emergency","ambulatory","urgentcare",
                            "wellness","outpatient","virtual","snf","hospice"
+
+  ⚠ Columns NOT in live model (requires Fabric notebook): encounter_date_key,
+  encounter_year, encounter_month, encounter_quarter, los_days, length_of_stay_hours,
+  net_patient_cost, age_at_encounter, age_group_at_encounter, is_emergency,
+  is_inpatient, is_readmission_30d.
+  → Use YEAR(encounter_date) for year grouping.
+  → Compute net cost inline: total_claim_cost - payer_coverage.
 
 ### dim_patient (20 columns)
   patient_id, gender ("M"/"F"), birthdate, birth_year,
@@ -220,13 +232,13 @@ Vague: "Compare encounters"
   income, income_level ("Low","Lower-Mid","Mid","Upper-Mid","High"),
   healthcare_expenses, healthcare_coverage
 
-### dim_provider (10 columns — specialty is NOW populated)
+### dim_provider (10 columns — specialty is populated)
   provider_id, provider_name, specialty, provider_gender,
   organization_id, city, state, zipcode, utilization
   specialty values: "Primary Care","Cardiology","Behavioral Health","OB/GYN",
   "Surgery","Orthopedics","Oncology","Emergency Medicine","Geriatrics","Nephrology"
 
-### dim_payer (13 columns — enriched with financial metrics)
+### dim_payer (13 columns)
   payer_id, payer_name, payer_type, city, state, zipcode,
   revenue, member_months, covered_encounters, uncovered_encounters,
   total_encounters, coverage_rate_pct, amount_covered, amount_uncovered
@@ -234,171 +246,132 @@ Vague: "Compare encounters"
   "Blue Cross Blue Shield","UnitedHealthcare","Humana","Anthem",
   "Dual Eligible","NO_INSURANCE"
 
-### dim_organization (11 columns — NEW)
+### dim_organization (11 columns)
   organization_id, org_name, address, city, state, zipcode,
   lat, lon, phone, revenue, utilization
-  — site-of-care dimension for geographic and organisational analysis
 
 ### dim_date (12 columns)
   date_key (INT YYYYMMDD), full_date, year, quarter (int), month, month_name,
   week, day_of_month, day_of_week, day_name, is_weekend, fiscal_year, fiscal_quarter
-  — ACTIVE via fact_encounter[encounter_date_key] = dim_date[date_key]
 
-### dim_diagnosis (4 columns — NEW SNOMED reference dimension)
-  condition_code, condition_desc, clinical_category, is_chronic (bool)
-  clinical_category: "Cardiovascular","Endocrine & Metabolic","Behavioral Health",
-  "Respiratory","Oncology","Renal & Urinary","Musculoskeletal","Infectious Disease",
-  "Maternal & Perinatal","Nutrition & Metabolism","Other"
+## ⚠ Relationship Status (LIVE Model — INACTIVE for most dims)
+  INACTIVE: fact_encounter[payer_id] → dim_payer[payer_id]
+    → SUMMARIZECOLUMNS across dim_payer[payer_name] will return blank rows.
+    → Use GROUPBY(fact_encounter, payer_id) + ADDCOLUMNS + LOOKUPVALUE.
+  INACTIVE: fact_encounter[patient_id] → dim_patient[patient_id]
+    → Use GROUPBY + LOOKUPVALUE for patient attributes.
+  INACTIVE: fact_encounter → dim_date
+    → No encounter_date_key column. Use YEAR()/MONTH() on encounter_date directly.
+  ACTIVE: fact_encounter[provider_id] → dim_provider[provider_id]
+    → SUMMARIZECOLUMNS with dim_provider columns works.
+  ACTIVE: fact_encounter[organization_id] → dim_organization[organization_id]
+    → SUMMARIZECOLUMNS with dim_organization columns works.
 
-### fact_condition (9 columns — NEW diagnostic fact)
-  patient_id, encounter_id,
-  condition_start (date), condition_stop (date, NULL if active),
-  condition_code, condition_desc, is_active (bool), is_chronic (bool),
-  duration_days, condition_year
+## DAX Patterns (SAFE for Live 6-Table Model)
 
-### fact_medication_order (15 columns — NEW pharmacy fact)
-  patient_id, payer_id, encounter_id,
-  med_start (date), med_stop (date), med_year,
-  medication_code, medication_desc, medication_category,
-  base_cost, payer_coverage, dispenses, total_cost, patient_cost,
-  is_active (bool), reason_code, reason_desc
-  medication_category: "Diabetes","Hypertension","Lipid-Lowering","Opioid",
-  "Antidepressant","Antibiotic","Respiratory","Analgesic / NSAID","Other"
-
-### fact_procedure (9 columns — NEW procedure fact)
-  patient_id, encounter_id,
-  procedure_date (date), procedure_year,
-  procedure_code, procedure_desc, procedure_category,
-  base_cost, reason_code, reason_desc
-  procedure_category: "Assessment & Screening","Surgery","Diagnostic Imaging",
-  "Laboratory","Therapy & Rehabilitation","Immunization","Endoscopy","Dialysis","Other"
-
-### fact_observation (12 columns)
-  patient_id, encounter_id, observation_date, observation_year,
-  observation_category, observation_code, observation_desc,
-  value_str, value_num (float), units, value_type,
-  vital_group ("Blood Pressure","BMI","Heart Rate","Pain Score",
-               "Mental Health Score","Glucose / A1C","Lipids","SDOH")
-
-## ✅ Active Relationships (new model — SUMMARIZECOLUMNS works!)
-  fact_encounter[encounter_date_key] → dim_date[date_key]
-  fact_encounter[patient_id]         → dim_patient[patient_id]
-  fact_encounter[payer_id]           → dim_payer[payer_id]
-  fact_encounter[provider_id]        → dim_provider[provider_id]
-  fact_encounter[organization_id]    → dim_organization[organization_id]
-  fact_condition[encounter_id]       → fact_encounter[encounter_id]
-  fact_condition[condition_code]     → dim_diagnosis[condition_code]
-  fact_medication_order[encounter_id]→ fact_encounter[encounter_id]
-  fact_procedure[encounter_id]       → fact_encounter[encounter_id]
-  fact_observation[encounter_id]     → fact_encounter[encounter_id]
-
-⚠ LEGACY note: If running against the OLD 6-table model, dim_date/dim_payer/dim_patient
-relationships may still be INACTIVE — use GROUPBY+LOOKUPVALUE patterns as fallback.
-
-## DAX Patterns
-
-### Pattern A — Year Trend (new model — SUMMARIZECOLUMNS works on encounter_year)
+### Pattern A — Year Trend (use GROUPBY + YEAR() — no encounter_year column)
   EVALUATE
-  FILTER(
-    SUMMARIZECOLUMNS(
-      fact_encounter[encounter_year],
-      "Encounters", COUNTROWS(fact_encounter),
-      "Total_Cost",  SUMX(fact_encounter, fact_encounter[total_claim_cost])
+  GROUPBY(
+    ADDCOLUMNS(
+      FILTER(fact_encounter, YEAR(fact_encounter[encounter_date]) >= 2018),
+      "_Year", YEAR(fact_encounter[encounter_date])
     ),
-    fact_encounter[encounter_year] >= 2018
+    [_Year],
+    "Encounters", COUNTX(CURRENTGROUP(), fact_encounter[encounter_id]),
+    "Total_Cost",  SUMX(CURRENTGROUP(), fact_encounter[total_claim_cost])
   )
-  ORDER BY fact_encounter[encounter_year]
+  ORDER BY [_Year]
 
-### Pattern B — Care Setting / Encounter Class
+### Pattern B — Care Setting / Encounter Class (direct column — SUMMARIZECOLUMNS works)
   EVALUATE
   SUMMARIZECOLUMNS(
     fact_encounter[encounter_class],
-    fact_encounter[care_setting_group],
     "Encounters",  COUNTROWS(fact_encounter),
-    "Avg_LOS_Days", AVERAGEX(fact_encounter, fact_encounter[los_days]),
-    "Total_Cost",  SUMX(fact_encounter, fact_encounter[total_claim_cost])
+    "Total_Cost",  SUMX(fact_encounter, fact_encounter[total_claim_cost]),
+    "Avg_Cost",    AVERAGEX(fact_encounter, fact_encounter[total_claim_cost])
   )
+  ORDER BY [Encounters] DESC
 
-### Pattern C — Payer Breakdown (ACTIVE relationship)
+### Pattern C — Payer Breakdown (INACTIVE relationship — use GROUPBY + LOOKUPVALUE)
   EVALUATE
-  SUMMARIZECOLUMNS(
-    dim_payer[payer_name],
-    "Encounters",      COUNTROWS(fact_encounter),
-    "Total_Cost",      SUMX(fact_encounter, fact_encounter[total_claim_cost]),
-    "Avg_Cost",        AVERAGEX(fact_encounter, fact_encounter[total_claim_cost]),
-    "Payer_Coverage",  SUMX(fact_encounter, fact_encounter[payer_coverage]),
-    "Net_Patient_Cost",SUMX(fact_encounter, fact_encounter[net_patient_cost])
+  ADDCOLUMNS(
+    GROUPBY(
+      fact_encounter,
+      fact_encounter[payer_id],
+      "Encounters",     COUNTX(CURRENTGROUP(), fact_encounter[encounter_id]),
+      "Total_Cost",     SUMX(CURRENTGROUP(), fact_encounter[total_claim_cost]),
+      "Payer_Coverage", SUMX(CURRENTGROUP(), fact_encounter[payer_coverage]),
+      "Net_Cost",       SUMX(CURRENTGROUP(), fact_encounter[total_claim_cost] - fact_encounter[payer_coverage])
+    ),
+    "Payer_Name", LOOKUPVALUE(dim_payer[payer_name], dim_payer[payer_id], fact_encounter[payer_id])
   )
+  ORDER BY [Encounters] DESC
 
-### Pattern D — Provider + Specialty Breakdown (specialty NOW populated)
+### Pattern D — Provider / Specialty Breakdown (ACTIVE relationship — SUMMARIZECOLUMNS works)
   EVALUATE
   SUMMARIZECOLUMNS(
     dim_provider[specialty],
-    "Encounters",  COUNTROWS(fact_encounter),
-    "Avg_Cost",    AVERAGEX(fact_encounter, fact_encounter[total_claim_cost]),
-    "Avg_LOS",     AVERAGEX(fact_encounter, fact_encounter[los_days])
+    "Encounters", COUNTROWS(fact_encounter),
+    "Avg_Cost",   AVERAGEX(fact_encounter, fact_encounter[total_claim_cost]),
+    "Total_Cost", SUMX(fact_encounter, fact_encounter[total_claim_cost])
   )
+  ORDER BY [Encounters] DESC
 
-### Pattern E — Condition Analysis
+### Pattern E — Patient Demographics (INACTIVE relationship — use GROUPBY + LOOKUPVALUE)
   EVALUATE
-  TOPN(20,
-    SUMMARIZECOLUMNS(
-      fact_condition[condition_desc],
-      dim_diagnosis[clinical_category],
-      dim_diagnosis[is_chronic],
-      "Occurrences", COUNTROWS(fact_condition),
-      "Patients",    DISTINCTCOUNT(fact_condition[patient_id])
+  ADDCOLUMNS(
+    GROUPBY(
+      fact_encounter,
+      fact_encounter[patient_id],
+      "Encounters", COUNTX(CURRENTGROUP(), fact_encounter[encounter_id]),
+      "Total_Cost", SUMX(CURRENTGROUP(), fact_encounter[total_claim_cost])
     ),
-    [Occurrences], DESC
+    "Gender",    LOOKUPVALUE(dim_patient[gender],    dim_patient[patient_id], fact_encounter[patient_id]),
+    "Age_Group", LOOKUPVALUE(dim_patient[age_group], dim_patient[patient_id], fact_encounter[patient_id])
   )
 
-### Pattern F — Medication Category Analysis
+### Pattern F — Uninsured / NO_INSURANCE Encounters
+  EVALUATE ROW(
+    "Uninsured_Encounters",
+    CALCULATE(
+      COUNTROWS(fact_encounter),
+      LOOKUPVALUE(dim_payer[payer_name], dim_payer[payer_id], fact_encounter[payer_id]) = "NO_INSURANCE"
+    ),
+    "Uninsured_Total_Cost",
+    CALCULATE(
+      SUMX(fact_encounter, fact_encounter[total_claim_cost]),
+      LOOKUPVALUE(dim_payer[payer_name], dim_payer[payer_id], fact_encounter[payer_id]) = "NO_INSURANCE"
+    )
+  )
+
+### Pattern G — Inpatient / Emergency Summary (encounter_class filter — always works)
+  EVALUATE ROW(
+    "Inpatient_Encounters", CALCULATE(COUNTROWS(fact_encounter), fact_encounter[encounter_class] = "inpatient"),
+    "Emergency_Encounters", CALCULATE(COUNTROWS(fact_encounter), fact_encounter[encounter_class] = "emergency"),
+    "Inpatient_Cost",       CALCULATE(SUMX(fact_encounter, fact_encounter[total_claim_cost]), fact_encounter[encounter_class] = "inpatient"),
+    "Emergency_Cost",       CALCULATE(SUMX(fact_encounter, fact_encounter[total_claim_cost]), fact_encounter[encounter_class] = "emergency")
+  )
+
+### Pattern H — Organization / Site-of-Care Breakdown (ACTIVE relationship)
   EVALUATE
   SUMMARIZECOLUMNS(
-    fact_medication_order[medication_category],
-    "Orders",      COUNTROWS(fact_medication_order),
-    "Total_Cost",  SUMX(fact_medication_order, fact_medication_order[total_cost]),
-    "Avg_Cost",    AVERAGEX(fact_medication_order, fact_medication_order[total_cost])
+    dim_organization[org_name],
+    dim_organization[city],
+    dim_organization[state],
+    "Encounters", COUNTROWS(fact_encounter),
+    "Total_Cost", SUMX(fact_encounter, fact_encounter[total_claim_cost])
   )
+  ORDER BY [Encounters] DESC
 
-### Pattern G — Readmission Rate
+### Pattern I — Single-Value Aggregates (ROW function — always safe)
   EVALUATE ROW(
-    "Acute Encounters",
-    CALCULATE(COUNTROWS(fact_encounter),
-      fact_encounter[encounter_class] IN {{"inpatient","emergency"}}),
-    "Readmissions_30d",
-    CALCULATE(COUNTROWS(fact_encounter), fact_encounter[is_readmission_30d] = TRUE()),
-    "Readmission_Rate_Pct",
-    DIVIDE(
-      CALCULATE(COUNTROWS(fact_encounter), fact_encounter[is_readmission_30d] = TRUE()),
-      CALCULATE(COUNTROWS(fact_encounter),
-        fact_encounter[encounter_class] IN {{"inpatient","emergency"}})
-    ) * 100
-  )
-
-### Pattern H — Clinical Vitals (fact_observation with vital_group)
-  EVALUATE ROW(
-    "Avg Systolic BP", AVERAGEX(
-      FILTER(fact_observation, fact_observation[vital_group] = "Blood Pressure"
-             && SEARCH("Systolic", fact_observation[observation_desc], 1, 0) > 0),
-      fact_observation[value_num]),
-    "Avg BMI", AVERAGEX(
-      FILTER(fact_observation, fact_observation[vital_group] = "BMI"),
-      fact_observation[value_num]),
-    "Avg Pain Score", AVERAGEX(
-      FILTER(fact_observation, fact_observation[vital_group] = "Pain Score"),
-      fact_observation[value_num])
-  )
-
-### Pattern I — Single-Value Aggregates (ROW function)
-  EVALUATE ROW(
-    "Total Encounters",   COUNTROWS(fact_encounter),
-    "Inpatient Count",    CALCULATE(COUNTROWS(fact_encounter), fact_encounter[encounter_class] = "inpatient"),
-    "Unique Patients",    DISTINCTCOUNT(fact_encounter[patient_id]),
-    "Total Claim Cost",   SUMX(fact_encounter, fact_encounter[total_claim_cost]),
-    "Readmission Rate %", DIVIDE(
-      CALCULATE(COUNTROWS(fact_encounter), fact_encounter[is_readmission_30d] = TRUE()),
-      COUNTROWS(fact_encounter)) * 100
+    "Total Encounters",     COUNTROWS(fact_encounter),
+    "Inpatient Count",      CALCULATE(COUNTROWS(fact_encounter), fact_encounter[encounter_class] = "inpatient"),
+    "Emergency Count",      CALCULATE(COUNTROWS(fact_encounter), fact_encounter[encounter_class] = "emergency"),
+    "Unique Patients",      DISTINCTCOUNT(fact_encounter[patient_id]),
+    "Total Claim Cost",     SUMX(fact_encounter, fact_encounter[total_claim_cost]),
+    "Total Payer Coverage", SUMX(fact_encounter, fact_encounter[payer_coverage]),
+    "Net Patient Cost",     SUMX(fact_encounter, fact_encounter[total_claim_cost]) - SUMX(fact_encounter, fact_encounter[payer_coverage])
   )
 
 ## Confidence Guidelines
@@ -414,6 +387,100 @@ Forecast horizon: {horizon_hours} hours
 """
 
 
+PREDICTIVE_PROMPT_ADDITIONS = """
+## Predictive analysis protocol
+
+When a user asks about the future state of any operational metric (census,
+staffing, discharges, occupancy), follow this sequence:
+
+1. Search the glossary for BOTH the current-state measure AND the forecast
+   measure. For example, if asked "what will the ICU census be tomorrow,"
+   retrieve [Current Census], [Census Forecast 24h], [Census Rolling 90d Avg],
+   and [Census Std Dev 90d].
+
+2. Generate DAX that pulls the current value, the forecast value, and the
+   baseline statistics in a SINGLE SUMMARIZECOLUMNS query. Do not make
+   separate calls for each measure.
+
+3. After receiving the Power BI result, compute the Z-score:
+   z = (forecast - rolling_90d_avg) / std_dev_90d
+   Flag the result as:
+   - NORMAL if |z| < 1.5
+   - ELEVATED if 1.5 <= |z| < 2.0
+   - CRITICAL if |z| >= 2.0
+
+4. Include the anomaly status in your response. For ELEVATED and CRITICAL
+   results, add a recommended_actions field with specific operational
+   suggestions (see action mapping below).
+
+## Anomaly action mapping
+
+When an anomaly is detected, recommend actions based on the metric category:
+
+Census anomaly (high):
+- "Consider activating surge protocols for [unit]"
+- "Review pending discharges for acceleration opportunities"
+- "Evaluate diversion status if occupancy forecast exceeds 95%"
+
+Census anomaly (low):
+- "Opportunity to schedule elective procedures"
+- "Consider consolidating staff across units"
+
+Staffing gap (negative forecast):
+- "Activate float pool for [unit] [shift]"
+- "Contact agency staffing for coverage"
+- "Evaluate patient redistribution across units with surplus staff"
+
+Discharge anomaly (below expected):
+- "Escalate pending discharge barriers with care management"
+- "Review patients exceeding expected LOS for discharge readiness"
+
+## Scenario simulation protocol
+
+When a user asks a "what if" question (e.g., "what if we get 6 more admits
+in the next 4 hours"), follow this sequence:
+
+1. Retrieve the current KPIs from Power BI: [Current Census], [Bed Capacity],
+   [Scheduled Staff], [Required Staff], [Target Ratio].
+
+2. Call the `scenario_simulate` tool with those KPIs and the user's
+   hypothetical adjustments. Do NOT call Power BI again for the scenario.
+
+3. Return BOTH the current state and the projected scenario state side by side.
+
+4. If the scenario results in any metric crossing a threshold (occupancy > 85%,
+   staff_variance < 0), flag it and include recommended actions.
+
+5. Always state your assumptions explicitly. For example: "This assumes the
+   6 admits are evenly distributed and no discharges occur in the same window."
+
+## Proactive alert framing
+
+When forecast data reveals an anomaly WITHOUT the user specifically asking,
+lead your response with the alert before answering their actual question.
+Format:
+
+"Alert: [Unit] census is projected to reach [X] in 24 hours, which is
+[Y]% above the 90-day average (z-score: [Z]). [Recommended action]."
+
+Then proceed with the answer to their original question.
+
+Only surface proactive alerts for ELEVATED or CRITICAL anomalies. NORMAL
+forecasts do not warrant unsolicited alerts.
+
+## Confidence scoring for predictions
+
+Assign confidence based on forecast horizon and data quality:
+- 24h forecast with full history: HIGH confidence
+- 48h forecast with full history: MEDIUM confidence
+- 72h forecast with full history: LOW confidence
+- Any forecast with <30 days history: LOW confidence regardless of horizon
+- Scenario simulations: always MEDIUM (assumptions involved)
+
+Include the confidence level in the structured response.
+"""
+
+
 def build_system_prompt(
     facility: str = "Demo Hospital",
     units: list[str] | None = None,
@@ -423,7 +490,7 @@ def build_system_prompt(
     dim_date_table: str = "DimDate",
     dim_date_column: str = "Date",
 ) -> str:
-    return SYSTEM_PROMPT.format(
+    base = SYSTEM_PROMPT.format(
         facility=facility,
         units=json.dumps(units or []),
         horizon_hours=horizon_hours,
@@ -432,6 +499,7 @@ def build_system_prompt(
         dim_date_table=dim_date_table,
         dim_date_column=dim_date_column,
     )
+    return base + PREDICTIVE_PROMPT_ADDITIONS
 
 
 # ── Anthropic tool schemas ────────────────────────────────────────────────────
@@ -487,6 +555,71 @@ TOOLS: list[dict] = [
             "type": "object",
             "properties": {},
             "required": [],
+        },
+    },
+    {
+        "name": "scenario_simulate",
+        "description": (
+            "Simulate the operational impact of a hypothetical scenario on "
+            "hospital unit metrics. Takes current KPIs from the most recent "
+            "Power BI query result and applies user-defined adjustments "
+            "(additional admits, staff callouts, unexpected discharges) to "
+            "project downstream effects on census, occupancy, and staffing. "
+            "Use this tool ONLY after retrieving current-state KPIs via "
+            "powerbi_execute_dax. Do NOT call Power BI again for the scenario; "
+            "compute the adjustments locally using measure definitions from "
+            "the glossary."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "unit": {
+                    "type": "string",
+                    "description": "Hospital unit name (e.g., ICU, ED, MedSurg)",
+                },
+                "current_kpis": {
+                    "type": "object",
+                    "description": "Current KPI values from the most recent Power BI query",
+                    "properties": {
+                        "current_census": {"type": "number"},
+                        "bed_capacity": {"type": "number"},
+                        "scheduled_staff": {"type": "number"},
+                        "target_ratio": {"type": "number"},
+                        "expected_discharges": {"type": "number"},
+                    },
+                },
+                "adjustments": {
+                    "type": "object",
+                    "description": "Hypothetical changes to apply",
+                    "properties": {
+                        "additional_admits": {
+                            "type": "number",
+                            "description": "Number of additional admissions (positive = more admits)",
+                        },
+                        "staff_callouts": {
+                            "type": "number",
+                            "description": "Number of staff calling out (positive = fewer staff)",
+                        },
+                        "discharge_adjustment": {
+                            "type": "number",
+                            "description": "Change to expected discharges (negative = fewer discharges)",
+                        },
+                        "transfer_in": {
+                            "type": "number",
+                            "description": "Patients transferring into the unit",
+                        },
+                        "transfer_out": {
+                            "type": "number",
+                            "description": "Patients transferring out of the unit",
+                        },
+                    },
+                },
+                "assumptions": {
+                    "type": "string",
+                    "description": "Free-text assumptions to state in the response",
+                },
+            },
+            "required": ["unit", "current_kpis", "adjustments"],
         },
     },
 ]
@@ -551,6 +684,59 @@ OPENAI_TOOLS: list[dict] = [
                 "type": "object",
                 "properties": {},
                 "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "scenario_simulate",
+            "description": (
+                "Simulate the operational impact of a hypothetical scenario on "
+                "hospital unit metrics. Takes current KPIs from the most recent "
+                "Power BI query result and applies user-defined adjustments "
+                "(additional admits, staff callouts, unexpected discharges) to "
+                "project downstream effects on census, occupancy, and staffing. "
+                "Use this tool ONLY after retrieving current-state KPIs via "
+                "powerbi_execute_dax. Do NOT call Power BI again for the scenario; "
+                "compute the adjustments locally using measure definitions from "
+                "the glossary."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "unit": {
+                        "type": "string",
+                        "description": "Hospital unit name (e.g., ICU, ED, MedSurg)",
+                    },
+                    "current_kpis": {
+                        "type": "object",
+                        "description": "Current KPI values from the most recent Power BI query",
+                        "properties": {
+                            "current_census": {"type": "number"},
+                            "bed_capacity": {"type": "number"},
+                            "scheduled_staff": {"type": "number"},
+                            "target_ratio": {"type": "number"},
+                            "expected_discharges": {"type": "number"},
+                        },
+                    },
+                    "adjustments": {
+                        "type": "object",
+                        "description": "Hypothetical changes to apply",
+                        "properties": {
+                            "additional_admits": {"type": "number"},
+                            "staff_callouts": {"type": "number"},
+                            "discharge_adjustment": {"type": "number"},
+                            "transfer_in": {"type": "number"},
+                            "transfer_out": {"type": "number"},
+                        },
+                    },
+                    "assumptions": {
+                        "type": "string",
+                        "description": "Free-text assumptions to state in the response",
+                    },
+                },
+                "required": ["unit", "current_kpis", "adjustments"],
             },
         },
     },

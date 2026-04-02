@@ -427,5 +427,86 @@
     "owner": "clinical-quality",
     "notes": "Filter fact_observation where observation_desc contains 'A1c' or 'Hemoglobin A'. vital_group = 'Glucose / A1C'.",
     "dax_hint": "EVALUATE ROW(\"Avg HbA1c %\", AVERAGEX(FILTER(fact_observation, fact_observation[vital_group] = \"Glucose / A1C\" && SEARCH(\"A1c\", fact_observation[observation_desc], 1, 0) > 0), fact_observation[value_num]))"
+  },
+
+  {
+    "measure": "[Census Forecast 48h]",
+    "description": "Projected total patient census 48 hours from now using exponential triple smoothing (ETS) over trailing 90-day hourly history. Accounts for daily and weekly seasonality. Use alongside [Census Forecast 24h] and [Census Forecast 72h] for trend comparison.",
+    "grain": "unit, date",
+    "owner": "census-forecasting",
+    "notes": "Category: Forecast. Unit: patients. Related: [Current Census], [Census Forecast 24h], [Census Forecast 72h], [Bed Capacity].",
+    "dax_hint": "FORECAST.ETS([Date]+2, [Current Census], [Date], 168, 24)"
+  },
+  {
+    "measure": "[Census Forecast 72h]",
+    "description": "Projected total patient census 72 hours from now using ETS. Wider confidence interval than 24h or 48h forecasts — best used for capacity planning rather than operational staffing decisions.",
+    "grain": "unit, date",
+    "owner": "census-forecasting",
+    "notes": "Category: Forecast. Unit: patients. Related: [Current Census], [Census Forecast 24h], [Census Forecast 48h], [Bed Capacity].",
+    "dax_hint": "FORECAST.ETS([Date]+3, [Current Census], [Date], 168, 24)"
+  },
+  {
+    "measure": "[Census Rolling 90d Avg]",
+    "description": "Rolling 90-day average of daily census for a given unit. Serves as the statistical baseline for anomaly detection. When a forecast exceeds this value by more than 1.5 standard deviations, flag as an anomaly.",
+    "grain": "unit",
+    "owner": "census-forecasting",
+    "notes": "Category: Baseline. Unit: patients. Related: [Current Census], [Census Std Dev 90d].",
+    "dax_hint": "AVERAGEX(DATESINPERIOD(DimDate[Date], MAX(DimDate[Date]), -90, DAY), [Current Census])"
+  },
+  {
+    "measure": "[Census Std Dev 90d]",
+    "description": "Standard deviation of daily census over trailing 90 days. Used with [Census Rolling 90d Avg] to flag anomalies: 1.5+ sigma = ELEVATED, 2.0+ sigma = CRITICAL.",
+    "grain": "unit",
+    "owner": "census-forecasting",
+    "notes": "Category: Baseline. Unit: patients. Related: [Census Rolling 90d Avg], [Census Forecast 24h].",
+    "dax_hint": "STDEVX.P(DATESINPERIOD(DimDate[Date], MAX(DimDate[Date]), -90, DAY), [Current Census])"
+  },
+  {
+    "measure": "[Occupancy Forecast 24h]",
+    "description": "Projected occupancy rate 24 hours from now = [Census Forecast 24h] / [Bed Capacity]. Values above 85% indicate strain; above 95% indicates crisis-level capacity pressure.",
+    "grain": "unit, date",
+    "owner": "census-forecasting",
+    "notes": "Category: Forecast. Unit: percentage. Always pair with staffing forecasts when reporting high occupancy. Related: [Census Forecast 24h], [Bed Capacity], [Occupancy Rate].",
+    "dax_hint": "DIVIDE([Census Forecast 24h], [Bed Capacity], 0)"
+  },
+  {
+    "measure": "[Staffing Gap Forecast 24h]",
+    "description": "Projected staffing surplus or deficit 24 hours from now = [Scheduled Staff] minus staff required to cover [Census Forecast 24h] at the unit target nurse-to-patient ratio. Negative = shortfall.",
+    "grain": "unit, shift, date",
+    "owner": "staffing",
+    "notes": "Category: Staffing. Unit: FTEs. When negative, recommend float pool activation or agency staffing. Related: [Scheduled Staff], [Required Staff], [Census Forecast 24h], [Staff Variance].",
+    "dax_hint": "[Scheduled Staff] - CEILING([Census Forecast 24h] / [Target Ratio], 1)"
+  },
+  {
+    "measure": "[Target Ratio]",
+    "description": "Target nurse-to-patient ratio for a given unit. ICU = 1:2, MedSurg = 1:5, ED = 1:4. Used as denominator when calculating required staffing from census forecasts.",
+    "grain": "unit",
+    "owner": "staffing",
+    "notes": "Category: Staffing. Unit: ratio. Related: [Required Staff], [Staffing Gap Forecast 24h].",
+    "dax_hint": "LOOKUPVALUE(DimUnit[TargetRatio], DimUnit[UnitName], SELECTEDVALUE(DimUnit[UnitName]))"
+  },
+  {
+    "measure": "[Discharge Forecast Tomorrow]",
+    "description": "Projected number of discharges for the next calendar day, based on patients whose expected LOS indicates discharge eligibility within 24 hours, combined with historical discharge pattern rates by day of week.",
+    "grain": "unit, date",
+    "owner": "discharge-planning",
+    "notes": "Category: Discharge. Unit: patients. Related: [Expected Discharges Today], [Pending Discharges], [Average LOS].",
+    "dax_hint": "CALCULATE([Expected Discharges Today], DATEADD(DimDate[Date], 1, DAY))"
+  },
+  {
+    "measure": "[Net Census Change Forecast 24h]",
+    "description": "Projected net change in census over the next 24 hours = [Census Forecast 24h] minus [Current Census]. Positive = growing census; negative = shrinking census.",
+    "grain": "unit",
+    "owner": "census-forecasting",
+    "notes": "Category: Forecast. Unit: patients. Related: [Census Forecast 24h], [Current Census].",
+    "dax_hint": "[Census Forecast 24h] - [Current Census]"
+  },
+  {
+    "measure": "[Census Z-Score]",
+    "description": "Standard deviations the current or forecast census is from the 90-day rolling average. Values above 1.5 = ELEVATED; above 2.0 = CRITICAL. Used by the agent to surface proactive alerts.",
+    "grain": "unit",
+    "owner": "census-forecasting",
+    "notes": "Category: Anomaly. Unit: z-score. Related: [Census Rolling 90d Avg], [Census Std Dev 90d], [Current Census].",
+    "dax_hint": "DIVIDE([Current Census] - [Census Rolling 90d Avg], [Census Std Dev 90d], 0)"
   }
 ]

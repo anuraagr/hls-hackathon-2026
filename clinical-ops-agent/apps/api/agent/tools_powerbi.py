@@ -23,13 +23,24 @@ from __future__ import annotations
 
 import logging
 import os
+import ssl
 import time
 from typing import Any
 
+import httpx
 import msal
-import requests
 
 logger = logging.getLogger(__name__)
+
+
+def _make_http_client() -> httpx.Client:
+    """httpx.Client using the OS native cert store (no cert file required)."""
+    try:
+        import truststore
+        ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        return httpx.Client(verify=ctx)
+    except Exception:
+        return httpx.Client()
 
 # ── safety limits ─────────────────────────────────────────────────────────────
 MAX_ROWS = int(os.environ.get("PBI_MAX_ROWS", "500"))
@@ -82,18 +93,26 @@ def get_access_token() -> str:
             raise RuntimeError(f"Failed to acquire Power BI token via MSAL: {error}")
         return result["access_token"]
 
-    # DefaultAzureCredential path (az login for local demo, managed identity on Azure)
-    logger.info("PBI_CLIENT_SECRET not set — using DefaultAzureCredential for Power BI token.")
+    # Local dev path: AzureCliCredential uses 'az account get-access-token' as a
+    # subprocess — no requests/certifi dependency, so it works on OneDrive venvs.
+    logger.info("PBI_CLIENT_SECRET not set — using AzureCliCredential for Power BI token.")
     try:
-        from azure.identity import DefaultAzureCredential
-        credential = DefaultAzureCredential()
-        token = credential.get_token(scope)
+        from azure.identity import AzureCliCredential
+        token = AzureCliCredential().get_token(scope)
         return token.token
-    except Exception as exc:
-        raise RuntimeError(
-            f"Failed to acquire Power BI token via DefaultAzureCredential: {exc}. "
-            "Either set PBI_CLIENT_ID/PBI_CLIENT_SECRET or run 'az login'."
-        ) from exc
+    except Exception as cli_exc:
+        # Fallback: DefaultAzureCredential (works for managed identity on Azure)
+        logger.warning("AzureCliCredential failed (%s), falling back to DefaultAzureCredential.", cli_exc)
+        try:
+            from azure.identity import DefaultAzureCredential
+            token = DefaultAzureCredential().get_token(scope)
+            return token.token
+        except Exception as exc:
+            raise RuntimeError(
+                f"Failed to acquire Power BI token. "
+                f"Run 'az login' and retry, or set PBI_CLIENT_ID/PBI_CLIENT_SECRET. "
+                f"Last error: {exc}"
+            ) from exc
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -166,8 +185,9 @@ def execute_dax(dax_query: str) -> dict[str, Any]:
 
     for attempt in range(1, MAX_RETRIES + 1):
         try:
-            resp = requests.post(url, json=payload, headers=headers, timeout=REQUEST_TIMEOUT_SEC)
-        except requests.Timeout:
+            with _make_http_client() as http:
+                resp = http.post(url, json=payload, headers=headers, timeout=REQUEST_TIMEOUT_SEC)
+        except httpx.TimeoutException:
             raise TimeoutError(f"Power BI ExecuteQueries timed out after {REQUEST_TIMEOUT_SEC}s.")
 
         if resp.status_code == 429:
@@ -176,7 +196,7 @@ def execute_dax(dax_query: str) -> dict[str, Any]:
             time.sleep(wait)
             continue
 
-        if not resp.ok:
+        if not resp.is_success:
             raise RuntimeError(f"Power BI API error {resp.status_code}: {resp.text[:400]}")
 
         rows = _parse_execute_response(resp.json())
@@ -306,29 +326,26 @@ def list_schema() -> dict[str, Any]:
         "tables": {
             "fact_encounter": {
                 "columns": [
-                    "encounter_id", "patient_id", "encounter_date", "encounter_date_key",
+                    "encounter_id", "patient_id", "encounter_date",
                     "encounter_code", "encounter_desc", "encounter_class", "encounter_type",
-                    "encounter_year", "encounter_month", "encounter_quarter",
                     "organization_id", "provider_id", "payer_id",
-                    "length_of_stay_hours", "los_days",
-                    "base_encounter_cost", "total_claim_cost", "payer_coverage", "net_patient_cost",
-                    "age_at_encounter", "age_group_at_encounter",
-                    "care_setting_group", "is_emergency", "is_inpatient",
-                    "is_readmission_30d", "reason_code", "reason_desc",
+                    "base_encounter_cost", "total_claim_cost", "payer_coverage",
+                    "reason_code", "reason_desc",
                 ],
                 "notes": (
-                    "Primary fact table. encounter_class values: inpatient, emergency, ambulatory, "
-                    "urgentcare, wellness, outpatient, virtual, snf, hospice. "
-                    "encounter_year and care_setting_group are pre-computed for easy filtering. "
-                    "net_patient_cost = total_claim_cost - payer_coverage."
+                    "Primary fact table (LIVE 6-table model). "
+                    "encounter_class values: inpatient, emergency, ambulatory, urgentcare, "
+                    "wellness, outpatient, virtual, snf, hospice. "
+                    "Use YEAR(encounter_date) for year grouping — encounter_year is NOT in the live model. "
+                    "Compute net patient cost as: total_claim_cost - payer_coverage. "
+                    "Columns NOT in live model (requires Fabric gold layer notebook): "
+                    "encounter_date_key, encounter_year, encounter_month, encounter_quarter, "
+                    "los_days, length_of_stay_hours, net_patient_cost, age_at_encounter, "
+                    "age_group_at_encounter, is_emergency, is_inpatient, is_readmission_30d."
                 ),
                 "encounter_class_values": [
                     "inpatient", "emergency", "ambulatory", "urgentcare",
                     "wellness", "outpatient", "virtual", "snf", "hospice",
-                ],
-                "care_setting_group_values": [
-                    "Inpatient", "Emergency", "Outpatient", "Preventive",
-                    "Post-Acute", "Virtual / Telehealth",
                 ],
             },
             "dim_patient": {
@@ -392,119 +409,28 @@ def list_schema() -> dict[str, Any]:
                 ],
                 "notes": (
                     "date_key is an INT (YYYYMMDD). "
-                    "Join to fact_encounter via fact_encounter[encounter_date_key] = dim_date[date_key]. "
-                    "This creates an ACTIVE relationship in Power BI. "
+                    "⚠ INACTIVE in live model — encounter_date_key does NOT exist in fact_encounter yet. "
+                    "Do NOT use dim_date for filtering — use YEAR()/MONTH() directly on fact_encounter[encounter_date]. "
                     "Covers 1990-2030."
                 ),
             },
-            "dim_diagnosis": {
-                "columns": [
-                    "condition_code", "condition_desc", "clinical_category", "is_chronic",
-                ],
-                "notes": (
-                    "NEW — SNOMED CT code reference dimension. "
-                    "is_chronic=TRUE for common chronic conditions (diabetes, hypertension, heart failure, COPD, etc.). "
-                    "clinical_category: Cardiovascular, Endocrine & Metabolic, Behavioral Health, "
-                    "Respiratory, Oncology, Renal & Urinary, Musculoskeletal, Infectious Disease, etc."
-                ),
-            },
-            "fact_condition": {
-                "columns": [
-                    "patient_id", "encounter_id",
-                    "condition_start", "condition_stop",
-                    "condition_code", "condition_desc",
-                    "is_active", "is_chronic", "duration_days", "condition_year",
-                ],
-                "notes": (
-                    "NEW — one row per patient-condition occurrence. "
-                    "is_active=TRUE when condition_stop is NULL (still ongoing). "
-                    "Links to dim_diagnosis[condition_code] for clinical categorisation."
-                ),
-            },
-            "fact_medication_order": {
-                "columns": [
-                    "patient_id", "payer_id", "encounter_id",
-                    "med_start", "med_stop", "med_year",
-                    "medication_code", "medication_desc", "medication_category",
-                    "base_cost", "payer_coverage", "dispenses", "total_cost", "patient_cost",
-                    "is_active", "reason_code", "reason_desc",
-                ],
-                "notes": (
-                    "NEW — one row per medication prescription/order. "
-                    "medication_category: Diabetes, Hypertension, Lipid-Lowering, Opioid, "
-                    "Antidepressant, Antibiotic, Respiratory, Analgesic / NSAID, Other."
-                ),
-            },
-            "fact_procedure": {
-                "columns": [
-                    "patient_id", "encounter_id",
-                    "procedure_date", "procedure_year",
-                    "procedure_code", "procedure_desc", "procedure_category",
-                    "base_cost", "reason_code", "reason_desc",
-                ],
-                "notes": (
-                    "NEW — one row per procedure performed. "
-                    "procedure_category: Assessment & Screening, Surgery, Diagnostic Imaging, "
-                    "Laboratory, Therapy & Rehabilitation, Immunization, Endoscopy, Dialysis, Other."
-                ),
-            },
-            "fact_observation": {
-                "columns": [
-                    "patient_id", "encounter_id", "observation_date", "observation_year",
-                    "observation_category", "observation_code",
-                    "observation_desc", "value_str", "value_num", "units",
-                    "value_type", "vital_group",
-                ],
-                "notes": "vital_group categorises observations: Blood Pressure, BMI, Weight, Heart Rate, Pain Score, Mental Health Score, Glucose / A1C, Lipids, Social History, SDOH.",
-                "key_observations": {
-                    "vitals": [
-                        "Systolic Blood Pressure (mm[Hg])",
-                        "Diastolic Blood Pressure (mm[Hg])",
-                        "Body Weight (kg)",
-                        "Body Height (cm)",
-                        "Heart rate (/min)",
-                        "Respiratory rate (/min)",
-                        "Body mass index (BMI) [Ratio] (kg/m2)",
-                    ],
-                    "scores": [
-                        "Pain severity - 0-10 verbal numeric rating [Score] - Reported ({score})",
-                        "Generalized anxiety disorder 7 item (GAD-7) total score [Reported.PHQ] ({score})",
-                    ],
-                    "metabolic": [
-                        "Glucose [Mass/volume] in Blood",
-                        "Hemoglobin A1c/Hemoglobin.total in Blood",
-                        "Total Cholesterol",
-                        "Low Density Lipoprotein Cholesterol",
-                        "High Density Lipoprotein Cholesterol",
-                        "Triglycerides",
-                    ],
-                    "sdoh": [
-                        "Tobacco smoking status",
-                        "Housing status",
-                        "Employment status - current",
-                        "Stress level",
-                        "Have you or any family members you live with been unable to get any of the following when it was really needed in past 1 year [PRAPARE]",
-                    ],
-                },
-            },
         },
         "relationship_warnings": [
-            "ACTIVE (new model): fact_encounter[encounter_date_key] → dim_date[date_key] — use integer YYYYMMDD key.",
-            "ACTIVE (new model): fact_encounter[patient_id] → dim_patient[patient_id].",
-            "ACTIVE (new model): fact_encounter[payer_id] → dim_payer[payer_id].",
-            "ACTIVE (new model): fact_encounter[provider_id] → dim_provider[provider_id].",
-            "ACTIVE (new model): fact_encounter[organization_id] → dim_organization[organization_id].",
-            "ACTIVE (new model): fact_condition[condition_code] → dim_diagnosis[condition_code].",
-            "LEGACY INACTIVE model: dim_date, dim_payer, dim_patient used INACTIVE relationships. "
-            "If querying the legacy model, use GROUPBY+ADDCOLUMNS+LOOKUPVALUE instead of SUMMARIZECOLUMNS.",
+            "⚠ LIVE 6-TABLE MODEL: dim_payer, dim_patient, dim_date have INACTIVE relationships.",
+            "For payer breakdowns: use GROUPBY(fact_encounter, payer_id) + ADDCOLUMNS + LOOKUPVALUE(dim_payer[payer_name], dim_payer[payer_id], [payer_id]).",
+            "For patient demographics: use GROUPBY(fact_encounter, patient_id) + ADDCOLUMNS + LOOKUPVALUE on dim_patient.",
+            "For year/date grouping: use YEAR(fact_encounter[encounter_date]) — do NOT join dim_date, no encounter_date_key column.",
+            "ACTIVE: fact_encounter[provider_id] → dim_provider[provider_id] — SUMMARIZECOLUMNS across provider/specialty works.",
+            "ACTIVE: fact_encounter[organization_id] → dim_organization[organization_id] — SUMMARIZECOLUMNS across org works.",
+            "⚠ Tables NOT in live model (run Fabric gold layer notebook to create): fact_condition, fact_medication_order, fact_procedure, fact_observation, dim_diagnosis.",
         ],
         "data_stats": {
-            "total_encounters": "varies by Synthea run (725+ with -p 100, 7095 observed)",
+            "model_version": "LIVE 6-table (old). Run Fabric notebook for 11-table model.",
+            "total_encounters": "varies by Synthea run (7095 observed with -p 1000)",
             "total_patients": "varies by Synthea run (115 observed, scale with -p flag)",
             "encounter_date_range": "1937-2025 (meaningful: 2010-2025)",
-            "new_tables": ["fact_condition", "fact_medication_order", "fact_procedure", "dim_organization", "dim_diagnosis"],
-            "specialty_fixed": True,
-            "readmission_flag": True,
+            "live_tables": ["fact_encounter", "dim_patient", "dim_payer", "dim_provider", "dim_organization", "dim_date"],
+            "not_in_live_model": ["fact_condition", "fact_medication_order", "fact_procedure", "fact_observation", "dim_diagnosis"],
         },
     }
 

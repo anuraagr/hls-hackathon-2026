@@ -101,12 +101,17 @@ def test_execute_dax_real_call_mocked(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
     mock_response = MagicMock()
-    mock_response.ok = True
+    mock_response.is_success = True
     mock_response.status_code = 200
     mock_response.json.return_value = fake_pbi_payload
 
+    mock_client = MagicMock()
+    mock_client.__enter__ = MagicMock(return_value=mock_client)
+    mock_client.__exit__ = MagicMock(return_value=False)
+    mock_client.post.return_value = mock_response
+
     with patch("agent.tools_powerbi.get_access_token", return_value="fake-token"), \
-         patch("requests.post", return_value=mock_response):
+         patch("agent.tools_powerbi._make_http_client", return_value=mock_client):
         result = execute_dax("EVALUATE SUMMARIZECOLUMNS 'DimUnit'[UnitName]")
 
     assert result["row_count"] == 2

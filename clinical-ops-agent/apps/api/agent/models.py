@@ -66,6 +66,28 @@ class ClarificationRequest(BaseModel):
     )
 
 
+class AnomalyFlag(BaseModel):
+    """A single detected anomaly in a forecast or current metric."""
+    metric: str = Field(..., description="e.g. 'Census Forecast 24h'")
+    unit: str = Field(..., description="e.g. 'ICU'")
+    current_value: float
+    baseline_avg: float
+    z_score: float
+    severity: str = Field(..., description="'NORMAL' | 'ELEVATED' | 'CRITICAL'")
+
+
+class ScenarioResult(BaseModel):
+    """Result of a what-if scenario simulation."""
+    unit: str
+    assumptions: str = ""
+    before: dict = Field(default_factory=dict, description="Current-state KPIs")
+    after: dict = Field(default_factory=dict, description="Adjusted KPIs after scenario")
+    thresholds_crossed: list[str] = Field(
+        default_factory=list,
+        description="e.g. ['occupancy > 95%', 'staff_variance < 0']",
+    )
+
+
 class ChatResponse(BaseModel):
     answer: str = Field(..., description="Natural-language narrative for the clinician / ops leader.")
     kpis: list[KPI] = Field(default_factory=list)
@@ -82,6 +104,14 @@ class ChatResponse(BaseModel):
         None,
         description="Set when the agent needs more context before querying. "
                     "When present, kpis and dax_executed will be empty.",
+    )
+    # ── Predictive fields ──────────────────────────────────────────────────────
+    anomalies: list[AnomalyFlag] = Field(default_factory=list)
+    recommended_actions: list[str] = Field(default_factory=list)
+    scenario: ScenarioResult | None = None
+    forecast_horizon: str | None = Field(
+        None,
+        description="Forecast horizon used: '24h' | '48h' | '72h'",
     )
 
 

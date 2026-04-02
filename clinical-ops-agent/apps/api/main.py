@@ -24,6 +24,41 @@ from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 
+# Fix missing certifi CA bundle (OneDrive sync issue): extract Windows system
+# certs to %TEMP% and point certifi / requests there BEFORE requests is imported.
+def _ensure_ca_bundle() -> None:
+    import base64
+    import ssl
+    import tempfile
+    import certifi
+
+    if os.path.exists(certifi.where()):
+        return  # certifi is intact — nothing to do
+
+    ctx = ssl.create_default_context()
+    der_certs = ctx.get_ca_certs(binary_form=True)
+    pem_parts: list[str] = []
+    for der in der_certs:
+        b64 = base64.b64encode(der).decode("ascii")
+        pem_parts.append("-----BEGIN CERTIFICATE-----")
+        pem_parts.extend(b64[i : i + 64] for i in range(0, len(b64), 64))
+        pem_parts.append("-----END CERTIFICATE-----")
+
+    tmp = tempfile.NamedTemporaryFile(
+        suffix=".pem", prefix="cacert_", delete=False, mode="w",
+    )
+    tmp.write("\n".join(pem_parts))
+    tmp.close()
+
+    os.environ["REQUESTS_CA_BUNDLE"] = tmp.name
+    os.environ["SSL_CERT_FILE"] = tmp.name
+    certifi.where = lambda: tmp.name          # type: ignore[assignment]
+
+try:
+    _ensure_ca_bundle()
+except Exception:
+    pass
+
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -126,7 +161,7 @@ async def root():
     summary="Ask a clinical operations question",
     dependencies=[Depends(_verify_api_key)],
 )
-async def chat(request: ChatRequest) -> ChatResponse:
+def chat(request: ChatRequest) -> ChatResponse:
     """
     Accept a natural-language question about bed census, staffing, or discharge planning.
     Returns a structured response with narrative, KPIs, measure definitions,
